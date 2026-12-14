@@ -591,6 +591,7 @@ type Store interface {
 	ListClaudeHostPolicies(ctx context.Context) (map[string]ClaudeHostPolicyRecord, error)
 	GetClaudeHostPolicy(ctx context.Context, hostID string) (*ClaudeHostPolicyRecord, error)
 	UpsertClaudeHostPolicy(ctx context.Context, rec ClaudeHostPolicyRecord, now time.Time) (*ClaudeHostPolicyRecord, error)
+	ClearAllClaudeBreakGlass(ctx context.Context, now time.Time) (int, error)
 	ListClaudeSessions(ctx context.Context, filter ClaudeSessionFilter) ([]protocol.ClaudeSessionSummaryDTO, error)
 	CreateClaudeSession(ctx context.Context, sess protocol.ClaudeSessionSummaryDTO, now time.Time) (*protocol.ClaudeSessionSummaryDTO, error)
 	GetClaudeSessionDetail(ctx context.Context, id string) (*protocol.ClaudeSessionDetailDTO, error)
@@ -713,12 +714,16 @@ func DefaultClaudeConfigRecord() ClaudeConfigRecord {
 	}
 }
 
-// ClaudeHostPolicyRecord stores per-host AI authorization & Plan 2 temporary debug shell state.
+// ClaudeHostPolicyRecord stores per-host AI authorization, temporary debug shell,
+// and timed high-risk Break-Glass Emergency Mode state.
 type ClaudeHostPolicyRecord struct {
 	HostID              string
 	PermissionTier      string
 	DebugShellEnabled   bool
 	DebugShellExpiresAt *time.Time
+	BreakGlassEnabled   bool
+	BreakGlassExpiresAt *time.Time
+	BreakGlassReason    string
 	HostNote            string
 	UpdatedAt           time.Time
 }

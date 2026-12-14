@@ -24,6 +24,8 @@
 
 在弹窗「方式 2」点击 **复制公钥命令**（也可随时在 **插件与设置** 顶栏点击 **复制主控 SSH 公钥**，或在单机 **主机设置 → 主控 SSH 运维接入** 复制），登录目标服务器执行一次：
 
+> **一步到位选项**：在「添加主机」弹窗与首次引导页（`/onboarding`）的「直接装探针」命令区，也可以勾选 **「同时写入主控 SSH 公钥」**，面板会自动为 `install-probe.sh` 追加 `--ssh-pubkey`（及可选 `--ssh-user`）参数，一条命令同时装好探针并幂等写入 `~/.ssh/authorized_keys`（未传 `--ssh-pubkey` 时绝不触碰 `authorized_keys`，且脚本永远不修改 `sshd_config`）。写入后会顺带运行只读 `sshd -T` 预检，若检测到 `PubkeyAuthentication no` 或 `PermitRootLogin no` 会直接打印修复建议；面板点击 **测试 SSH 连通** 时若失败也会返回可操作的中文排查提示。
+
 ```bash
 # 粘贴面板复制出的完整命令在目标服务器执行（示例）
 mkdir -p /root/.ssh && chmod 700 /root/.ssh
@@ -100,6 +102,8 @@ curl -fsSL "http://203.0.113.10:19114/install/probe.sh" | sudo bash -s -- \
 | `--interval <DUR>` | 可选 | 上报周期，默认 `15s` |
 | `--no-docker-ro` | 可选 | 即使目标机安装了 Docker，也跳过安装 `ohp-docker-ro-proxy` |
 | `--insecure` | 可选 | 主控使用自签名 HTTPS 证书时为 `curl` 透传 `-k` |
+| `--ssh-pubkey <PUBKEY>` | 可选（默认不启用） | 幂等追加一条单行 OpenSSH 主控公钥至目标用户的 `~/.ssh/authorized_keys` 并运行只读 `sshd -T` 预检（不传则绝不修改 `authorized_keys`，脚本绝不改 `sshd_config`） |
+| `--ssh-user <USER>` | 可选（配合 `--ssh-pubkey`） | 指定写入 `authorized_keys` 的目标 Linux 账号，默认 `root` |
 
 #### 正常安装输出与 `/etc/ohp/probe.env` 示例
 

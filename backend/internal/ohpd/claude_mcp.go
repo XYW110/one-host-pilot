@@ -1,6 +1,7 @@
 package ohpd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -148,6 +149,15 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		toolCtx := r.Context()
+		if binding != nil && binding.runCtx != nil {
+			var cancelTool context.CancelFunc
+			toolCtx, cancelTool = context.WithCancel(r.Context())
+			stopLink := context.AfterFunc(binding.runCtx, cancelTool)
+			defer stopLink()
+			defer cancelTool()
+		}
+
 		var res ClaudeToolExecResult
 		if binding != nil && binding.interactive {
 			startedAt := s.now().UTC()
@@ -191,7 +201,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 				"thinkingOffset": thinkingOffset,
 			})
 
-			res = s.executeClaudeTool(r.Context(), toolName, params.Arguments, ClaudeToolExecContext{
+			res = s.executeClaudeTool(toolCtx, toolName, params.Arguments, ClaudeToolExecContext{
 				SessionID:   binding.sessionID,
 				MessageID:   binding.assistantMsgID,
 				ToolCallID:  tcID,
@@ -259,7 +269,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			binding.appendToolCall(tcRecord)
 			binding.emit("tool_done", map[string]any{"toolCall": tcRecord})
 		} else {
-			res = s.executeClaudeTool(r.Context(), toolName, params.Arguments, ClaudeToolExecContext{
+			res = s.executeClaudeTool(toolCtx, toolName, params.Arguments, ClaudeToolExecContext{
 				Interactive: false, // Stateless MCP cannot hold open a panel Diff approval card.
 				Actor:       claudeActorName,
 			})

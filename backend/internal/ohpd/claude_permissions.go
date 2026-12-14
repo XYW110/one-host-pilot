@@ -263,17 +263,27 @@ func (s *Server) resolveEffectiveToolPolicy(ctx context.Context, spec ClaudeTool
 	return def, false
 }
 
-// visibleClaudeToolCatalog returns the tool catalog filtered by effective DB policies
-// and plugin availability:
+// visibleClaudeToolCatalog returns the tool catalog filtered by effective DB policies,
+// plugin availability, and timed debug/break-glass windows:
 //   - Omits any tool whose effective policy mode is "deny".
-//   - Omits all "one_panel" domain tools whenever the "one-panel" plugin is disabled (zero wasted tokens).
+//   - Omits all "one_panel" domain tools whenever the "one-panel" plugin is disabled.
+//   - Omits "ssh_debug_exec" unless includeDebug is true.
+//   - Omits "ssh_emergency_exec" unless at least one host has an active unexpired Break-Glass
+//     window AND GlobalWriteKillSwitch is OFF.
 func (s *Server) visibleClaudeToolCatalog(ctx context.Context, includeDebug bool) []ClaudeToolSpec {
-	catalog := claudeToolCatalog(includeDebug)
+	catalog := claudeToolCatalog(true)
 	policies, _ := s.store.ListClaudeToolPolicies(ctx)
 	onePanelEnabled := s.isOnePanelPluginEnabled(ctx)
+	breakGlassActive := s.anyHostBreakGlassActive(ctx, s.now().UTC())
 
 	out := make([]ClaudeToolSpec, 0, len(catalog))
 	for _, spec := range catalog {
+		if spec.Name == "ssh_debug_exec" && !includeDebug {
+			continue
+		}
+		if spec.Name == "ssh_emergency_exec" && !breakGlassActive {
+			continue
+		}
 		if spec.Domain == "one_panel" && !onePanelEnabled {
 			continue
 		}

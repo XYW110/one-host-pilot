@@ -94,8 +94,8 @@ func TestClaudeOnePanelTools_PluginAwareVisibilityAndPermissionsOverview(t *test
 	}
 	var ov protocol.ClaudePermissionsOverviewDTO
 	_ = json.Unmarshal(ovRec.Body.Bytes(), &ov)
-	if len(ov.Domains) != 6 || ov.Summary.TotalTools != 35 {
-		t.Fatalf("expected 6 domains & 35 total tools in permissions overview, got domains=%d total=%d", len(ov.Domains), ov.Summary.TotalTools)
+	if len(ov.Domains) != 6 || ov.Summary.TotalTools != 36 {
+		t.Fatalf("expected 6 domains & 36 total tools in permissions overview, got domains=%d total=%d", len(ov.Domains), ov.Summary.TotalTools)
 	}
 	var foundOnePanelDomain bool
 	for _, d := range ov.Domains {

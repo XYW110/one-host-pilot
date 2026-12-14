@@ -5,6 +5,10 @@ import { useOpsStore } from '@/stores/ops'
 import type { ChatScope } from '@/types/domain'
 import {
   CLAUDE_DEFAULTS,
+  type ActiveBreakGlassHost,
+  type BreakGlassChallengeRequest,
+  type BreakGlassChallengeResponse,
+  type BreakGlassEnableRequest,
   type ClaudeApprovalDTO,
   type ClaudeConfigDTO,
   type ClaudeDockMode,
@@ -580,6 +584,7 @@ async function toggleGlobalWriteKillSwitch(next?: boolean): Promise<boolean> {
     const dto = await claudeApi.updateConfig({ globalWriteKillSwitch: target })
     config.value = dto
     configError.value = null
+    syncBreakGlassTicker()
     const ops = useOpsStore()
     ops.setFeedback(
       dto.globalWriteKillSwitch ? 'warn' : 'success',
@@ -653,6 +658,7 @@ async function loadPolicies(): Promise<ClaudeHostPolicyDTO[]> {
       nextMap[item.hostId] = item
     }
     policyByHostId.value = nextMap
+    syncBreakGlassTicker()
     return items
   } finally {
     loadingPolicies.value = false
@@ -662,6 +668,7 @@ async function loadPolicies(): Promise<ClaudeHostPolicyDTO[]> {
 async function loadHostPolicy(hostId: string): Promise<ClaudeHostPolicyDTO> {
   const dto = await claudeApi.getHostPolicy(hostId)
   upsertPolicyLocal(dto)
+  syncBreakGlassTicker()
   return dto
 }
 
@@ -671,6 +678,7 @@ async function saveHostPolicy(
 ): Promise<ClaudeHostPolicyDTO> {
   const dto = await claudeApi.updateHostPolicy(hostId, payload)
   upsertPolicyLocal(dto)
+  syncBreakGlassTicker()
   return dto
 }
 
@@ -682,6 +690,157 @@ async function toggleHostDebugShell(
   const dto = await claudeApi.toggleDebugShell(hostId, { enabled, ttlMinutes })
   upsertPolicyLocal(dto)
   return dto
+}
+
+/* ============================================================================
+ * High-Risk Break-Glass Emergency Mode & 1-Click Emergency Stop
+ * ========================================================================== */
+
+const emergencyStopping = ref<boolean>(false)
+const breakGlassNowMs = ref<number>(Date.now())
+let breakGlassTickerId: ReturnType<typeof setInterval> | null = null
+let breakGlassExpiryReloadPending = false
+
+function stopBreakGlassTicker(): void {
+  if (breakGlassTickerId) {
+    clearInterval(breakGlassTickerId)
+    breakGlassTickerId = null
+  }
+}
+
+function syncBreakGlassTicker(): void {
+  const hasActiveCandidate =
+    !config.value?.globalWriteKillSwitch &&
+    policies.value.some(
+      (p) => p.breakGlassActive && p.permissionTier !== 'disabled',
+    )
+
+  if (!hasActiveCandidate) {
+    stopBreakGlassTicker()
+    breakGlassExpiryReloadPending = false
+    return
+  }
+
+  breakGlassNowMs.value = Date.now()
+  if (!breakGlassTickerId && typeof window !== 'undefined') {
+    breakGlassTickerId = setInterval(() => {
+      const now = Date.now()
+      breakGlassNowMs.value = now
+      let anyStillActive = false
+      let anyJustExpired = false
+      for (const p of policies.value) {
+        if (!p.breakGlassActive || p.permissionTier === 'disabled') continue
+        const rem = computeRemainingSeconds(
+          p.breakGlassExpiresAt ?? undefined,
+          p.breakGlassRemainingSec,
+          now,
+        )
+        if (rem > 0) {
+          anyStillActive = true
+        } else {
+          anyJustExpired = true
+        }
+      }
+      if (anyJustExpired && !breakGlassExpiryReloadPending) {
+        breakGlassExpiryReloadPending = true
+        void loadPolicies()
+          .catch(() => undefined)
+          .finally(() => {
+            breakGlassExpiryReloadPending = false
+            syncBreakGlassTicker()
+          })
+      }
+      if (!anyStillActive) {
+        stopBreakGlassTicker()
+      }
+    }, 1000)
+  }
+}
+
+const activeBreakGlassHosts = computed<ActiveBreakGlassHost[]>(() => {
+  if (config.value?.globalWriteKillSwitch) return []
+  const now = breakGlassNowMs.value
+  const list: ActiveBreakGlassHost[] = []
+  for (const p of policies.value) {
+    if (!p.breakGlassActive || p.permissionTier === 'disabled') continue
+    const remainingSec = computeRemainingSeconds(
+      p.breakGlassExpiresAt ?? undefined,
+      p.breakGlassRemainingSec,
+      now,
+    )
+    if (remainingSec <= 0) continue
+    list.push({
+      hostId: p.hostId,
+      hostName: p.hostName || p.hostId,
+      remainingSec,
+      reason: p.breakGlassReason || '',
+      expiresAt: p.breakGlassExpiresAt ?? null,
+    })
+  }
+  return list
+})
+
+async function createBreakGlassChallenge(
+  hostId: string,
+  payload: BreakGlassChallengeRequest,
+): Promise<BreakGlassChallengeResponse> {
+  return claudeApi.createBreakGlassChallenge(hostId, payload)
+}
+
+async function enableBreakGlass(
+  hostId: string,
+  payload: BreakGlassEnableRequest,
+): Promise<ClaudeHostPolicyDTO> {
+  const dto = await claudeApi.enableBreakGlass(hostId, payload)
+  upsertPolicyLocal(dto)
+  syncBreakGlassTicker()
+  const ops = useOpsStore()
+  ops.setFeedback(
+    'warn',
+    `已为主机「${dto.hostName || hostId}」开启高危应急破窗模式，顶部横幅与抽屉可随时一键急停。`,
+  )
+  void ops.refreshAuditLogs()
+  return dto
+}
+
+async function disableBreakGlass(hostId: string): Promise<ClaudeHostPolicyDTO> {
+  const dto = await claudeApi.disableBreakGlass(hostId)
+  upsertPolicyLocal(dto)
+  syncBreakGlassTicker()
+  const ops = useOpsStore()
+  ops.setFeedback('success', `已关闭主机「${dto.hostName || hostId}」的高危应急破窗模式。`)
+  void ops.refreshAuditLogs()
+  return dto
+}
+
+async function emergencyStopBreakGlass(): Promise<void> {
+  if (emergencyStopping.value) return
+  emergencyStopping.value = true
+  try {
+    const res = await claudeApi.emergencyStopBreakGlass()
+    if (isResponding.value) {
+      await cancelStreaming()
+    }
+    await Promise.allSettled([loadConfig(false), loadPolicies()])
+    syncBreakGlassTicker()
+    const ops = useOpsStore()
+    const summaryParts: string[] = []
+    if (res.clearedHosts > 0) summaryParts.push(`已关闭 ${res.clearedHosts} 台破窗主机`)
+    if (res.cancelledRuns > 0) summaryParts.push(`已中断 ${res.cancelledRuns} 个运行中任务`)
+    if (res.rejectedApprovals > 0) summaryParts.push(`已拒绝 ${res.rejectedApprovals} 条待审批`)
+    const detail = summaryParts.length > 0 ? `（${summaryParts.join('，')}）` : ''
+    ops.setFeedback(
+      'warn',
+      `${res.message || '已执行 AI 一键急停并开启全局写权限急停。'}${detail}`,
+    )
+    void ops.refreshAuditLogs()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '执行 AI 一键急停失败'
+    useOpsStore().setFeedback('error', `一键急停失败：${msg}`)
+    throw err
+  } finally {
+    emergencyStopping.value = false
+  }
 }
 
 /* ============================================================================
@@ -1829,6 +1988,12 @@ export function useClaudeStore() {
     loadHostPolicy,
     saveHostPolicy,
     toggleHostDebugShell,
+    activeBreakGlassHosts,
+    emergencyStopping,
+    createBreakGlassChallenge,
+    enableBreakGlass,
+    disableBreakGlass,
+    emergencyStopBreakGlass,
 
     // Sessions & Active Chat
     sessions,

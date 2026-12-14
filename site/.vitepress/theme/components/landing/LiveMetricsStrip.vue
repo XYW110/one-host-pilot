@@ -31,7 +31,7 @@ const METRICS: readonly MetricItem[] = [
   {
     id: 'ai-tools',
     start: '00 项',
-    target: '34 项',
+    target: '36 项',
     label: '内置 AI 运维工具',
     detail: '查盘、看日志、改容器，写操作需你审批',
     accent: 'amber',

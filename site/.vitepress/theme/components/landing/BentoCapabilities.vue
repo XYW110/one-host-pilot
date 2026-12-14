@@ -249,7 +249,7 @@ onUnmounted(() => {
           </div>
           <h3>支持你常用的模型，AI 排障过程看得见、控得住</h3>
           <p>
-            自由接入 <strong>Claude、DeepSeek、OpenAI、Gemini、通义千问或本地 Ollama</strong>。内置 35 项运维工具，排障命令实时投屏到悬浮终端，任何修改操作先由你点头再执行。
+            自由接入 <strong>Claude、DeepSeek、OpenAI、Gemini、通义千问或本地 Ollama</strong>。内置 36 项运维工具（常规 35 项 + 双重密码限时破窗工具），排障命令实时投屏到悬浮终端，任何修改操作先由你点头再执行。
           </p>
 
           <!-- 2-Row Opposite-Direction Infinite CSS Marquee -->
@@ -315,7 +315,7 @@ onUnmounted(() => {
             <div class="lp-widget-foot">
               <span>{{ currentThinking.desc }}</span>
               <div class="lp-sec-pills">
-                <span>35 项运维工具</span>
+                <span>36 项运维工具</span>
                 <span>悬浮终端直播</span>
                 <span>按机 4 档权限</span>
               </div>

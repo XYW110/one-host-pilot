@@ -37,12 +37,26 @@ type claudeRunBinding struct {
 	sessionID        string
 	assistantMsgID   string
 	interactive      bool
+	runCtx           context.Context
+	cancel           context.CancelFunc
 	emitSSE          func(event string, payload any)
 	textOffsetFn     func() int
 	thinkingOffsetFn func() int
 
 	mu        sync.Mutex
 	toolCalls []protocol.ClaudeToolCallRecord
+}
+
+func (b *claudeRunBinding) cancelRun() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	fn := b.cancel
+	b.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (b *claudeRunBinding) currentTextOffset() int {

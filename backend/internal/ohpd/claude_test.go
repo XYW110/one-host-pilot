@@ -756,8 +756,8 @@ func TestOpenWebSSHToolAndTextOffsetInterleaving(t *testing.T) {
 	if got := len(claudeToolCatalog(false)); got != 34 {
 		t.Fatalf("expected 34 default tools, got %d", got)
 	}
-	if got := len(claudeToolCatalog(true)); got != 35 {
-		t.Fatalf("expected 35 tools with Plan 2 debug shell, got %d", got)
+	if got := len(claudeToolCatalog(true)); got != 36 {
+		t.Fatalf("expected 36 tools with debug & break-glass tools, got %d", got)
 	}
 	// Verify UTF-16 code unit length matches JS string.length for BMP Chinese + surrogate-pair emoji!
 	if got := utf16CodeUnitLen("好🚀"); got != 3 {
@@ -1344,7 +1344,7 @@ func TestClaudeModelsMaxThinkingAndFullAccessTier(t *testing.T) {
 }
 
 func TestClaudeToolExecutionModeAndUnifiedTerminalStream(t *testing.T) {
-	// 1. Catalog invariant: exactly 21 "api" tools and 14 "ssh" tools (35 total).
+	// 1. Catalog invariant: exactly 21 "api" tools and 15 "ssh" tools (36 total).
 	specs := claudeToolCatalog(true)
 	apiCount, sshCount := 0, 0
 	for _, sp := range specs {
@@ -1357,8 +1357,8 @@ func TestClaudeToolExecutionModeAndUnifiedTerminalStream(t *testing.T) {
 			t.Fatalf("tool %q has unexpected ExecutionMode %q", sp.Name, sp.ExecutionMode)
 		}
 	}
-	if apiCount != 21 || sshCount != 14 {
-		t.Fatalf("expected 21 api + 14 ssh tools, got api=%d ssh=%d", apiCount, sshCount)
+	if apiCount != 21 || sshCount != 15 {
+		t.Fatalf("expected 21 api + 15 ssh tools, got api=%d ssh=%d", apiCount, sshCount)
 	}
 
 	tmp := t.TempDir()

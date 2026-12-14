@@ -46,11 +46,17 @@ import {
 } from 'lucide-vue-next'
 import { InkBadge, InkDivider } from '@/components/looseleaf'
 import { Badge, Button } from '@/components/ui'
+import BreakGlassModal from '@/components/claude/BreakGlassModal.vue'
 import ThinkingEffortSlider from '@/components/claude/ThinkingEffortSlider.vue'
 import { claudeApi } from '@/lib/claudeApi'
 import { computeLineDiff, type LineDiffResult } from '@/lib/lineDiff'
 import { registerOverlayEscape } from '@/lib/overlayStack'
-import { scopeFromSession, useClaudeStore, useViewportXl } from '@/stores/claude'
+import {
+  formatRemainingCountdown,
+  scopeFromSession,
+  useClaudeStore,
+  useViewportXl,
+} from '@/stores/claude'
 import { useOpsStore } from '@/stores/ops'
 import { useThemeStore } from '@/stores/theme'
 import type { ChatScope, ChatScopeType } from '@/types/domain'
@@ -102,6 +108,29 @@ let copiedCodeTimer: ReturnType<typeof setTimeout> | null = null
 // Compact permissions overview pill state (refreshed lazily when drawer opens)
 const permissionsSummary = ref<ClaudePermissionsSummaryDTO | null>(null)
 const loadingPermissionsSummary = ref(false)
+
+// High-Risk Break-Glass modal state in drawer
+const breakGlassModalOpen = ref(false)
+const breakGlassTargetHost = ref<{ hostId: string; hostName: string } | null>(null)
+
+const activeBreakGlassHosts = computed(() => claudeStore.activeBreakGlassHosts.value)
+
+const activeHostBreakGlass = computed(() => {
+  if (!activeHostPolicy.value) return null
+  return (
+    activeBreakGlassHosts.value.find((h) => h.hostId === activeHostPolicy.value?.hostId) ?? null
+  )
+})
+
+function handleOpenDrawerBreakGlass() {
+  const policy = activeHostPolicy.value
+  if (!policy || policy.permissionTier === 'disabled') return
+  breakGlassTargetHost.value = {
+    hostId: policy.hostId,
+    hostName: policy.hostName || policy.hostId,
+  }
+  breakGlassModalOpen.value = true
+}
 
 async function refreshPermissionsSummary() {
   if (loadingPermissionsSummary.value) return
@@ -1206,6 +1235,7 @@ const TOOL_DISPLAY_MAP: Record<string, ToolDisplayMeta> = {
   // SSH Channels
   ssh_readonly_inspect: { label: 'SSH 白名单巡检', icon: Terminal },
   ssh_debug_exec: { label: 'SSH 自由调试执行', icon: Terminal },
+  ssh_emergency_exec: { label: '高危应急破窗执行', icon: ShieldAlert },
 }
 
 function getToolDisplayMeta(toolName: string): ToolDisplayMeta | null {
@@ -1411,6 +1441,18 @@ function extractToolParamPreview(
   }
 
   return rows
+}
+
+function extractEmergencyCommand(tc: ClaudeToolCallRecord): string {
+  if (tc.command && tc.command.trim()) return tc.command.trim()
+  if (!tc.argsJson) return ''
+  try {
+    const parsed = JSON.parse(tc.argsJson) as Record<string, unknown>
+    const cmd = parsed?.command
+    return typeof cmd === 'string' ? cmd.trim() : ''
+  } catch {
+    return ''
+  }
 }
 
 function toolCategoryBadge(cat: ClaudeToolCallRecord['category']): { label: string; cls: string } {
@@ -1960,6 +2002,40 @@ onBeforeUnmount(() => {
 
         <template v-if="!(isFloatingLayout && floatingMinimized)">
 
+        <!-- Unmistakable Sticky Red Break-Glass Alert Strip -->
+        <div
+          v-if="activeBreakGlassHosts.length > 0"
+          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ds-red-800)] bg-[var(--ds-red-700)] px-3 py-1.5 text-white"
+        >
+          <div class="flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] font-medium">
+            <span class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-white" />
+            <ShieldAlert class="h-3.5 w-3.5 shrink-0" />
+            <span class="truncate">
+              高危破窗生效中 ·
+              <template v-if="activeBreakGlassHosts.length === 1">
+                {{ activeBreakGlassHosts[0]!.hostName }}
+                ({{ formatRemainingCountdown(activeBreakGlassHosts[0]!.remainingSec) }})
+              </template>
+              <template v-else>
+                {{ activeBreakGlassHosts[0]!.hostName }} 等 {{ activeBreakGlassHosts.length }} 台
+                ({{ formatRemainingCountdown(Math.min(...activeBreakGlassHosts.map((h) => h.remainingSec))) }})
+              </template>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            :disabled="claudeStore.emergencyStopping.value"
+            class="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[var(--ds-red-800)] shadow-xs transition-colors hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+            title="立即关闭全部破窗主机、中断运行中任务并开启全局写急停"
+            @click="claudeStore.emergencyStopBreakGlass()"
+          >
+            <Loader2 v-if="claudeStore.emergencyStopping.value" class="h-3 w-3 animate-spin" />
+            <ShieldBan v-else class="h-3 w-3" />
+            <span>一键急停</span>
+          </button>
+        </div>
+
         <!-- Bound Context Scope Strip -->
         <div
           :class="
@@ -2050,6 +2126,22 @@ onBeforeUnmount(() => {
               >
                 <MessageSquarePlus class="h-3 w-3" />
                 <span>切到当前页</span>
+              </button>
+
+              <!-- Subtle Break-Glass Shortcut for Active Non-Disabled Host -->
+              <button
+                v-if="
+                  activeHostPolicy &&
+                  activeHostPolicy.permissionTier !== 'disabled' &&
+                  !activeHostBreakGlass
+                "
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--ll-danger-border)]/75 bg-card px-2 py-0.5 text-[10.5px] font-medium text-status-danger transition-colors hover:bg-status-danger-bg"
+                :title="`为主机 ${activeHostPolicy.hostName} 开启限时高危应急破窗模式（需双次密码确认）`"
+                @click="handleOpenDrawerBreakGlass"
+              >
+                <ShieldAlert class="h-3 w-3 shrink-0" />
+                <span class="whitespace-nowrap">应急破窗</span>
               </button>
 
               <!-- 1-Click Global AI Write Kill Switch Pill -->
@@ -2524,13 +2616,15 @@ onBeforeUnmount(() => {
                     <div
                       v-for="tc in seg.toolCalls"
                       :key="tc.id"
-                      class="overflow-hidden rounded-md border bg-muted/20"
+                      class="overflow-hidden rounded-md border"
                       :class="
-                        tc.status === 'pending_approval'
-                          ? 'border-[var(--ll-warn-border)]'
-                          : tc.status === 'error' || tc.status === 'blocked'
-                            ? 'border-[var(--ll-danger-border)]'
-                            : 'border-border'
+                        tc.toolName === 'ssh_emergency_exec'
+                          ? 'border-[var(--ll-danger-border)] bg-status-danger-bg/20'
+                          : tc.status === 'pending_approval'
+                            ? 'border-[var(--ll-warn-border)] bg-muted/20'
+                            : tc.status === 'error' || tc.status === 'blocked'
+                              ? 'border-[var(--ll-danger-border)] bg-muted/20'
+                              : 'border-border bg-muted/20'
                       "
                     >
                       <!-- Tool Header: Clean 2-row layout (Line 1: Name/Category/Host + right actions; Line 2: Summary + unbroken status·ms) -->
@@ -2583,6 +2677,13 @@ onBeforeUnmount(() => {
                                 {{ tc.toolName }}
                               </span>
                               <span
+                                v-if="tc.toolName === 'ssh_emergency_exec'"
+                                class="shrink-0 rounded border border-[var(--ds-red-700)] bg-[var(--ds-red-700)] px-1.5 py-[0.5px] text-[9.5px] font-semibold leading-tight text-white"
+                              >
+                                高危破窗执行
+                              </span>
+                              <span
+                                v-else
                                 class="shrink-0 rounded border px-1 py-[0.5px] text-[9.5px] font-medium leading-tight"
                                 :class="toolCategoryBadge(tc.category).cls"
                               >
@@ -2639,6 +2740,14 @@ onBeforeUnmount(() => {
                             {{ toolStatusLabel(tc.status) }}<template v-if="typeof tc.durationMs === 'number'"> · {{ tc.durationMs }}ms</template>
                           </span>
                         </button>
+
+                        <!-- Break-Glass Command Preview Strip -->
+                        <div
+                          v-if="tc.toolName === 'ssh_emergency_exec' && extractEmergencyCommand(tc)"
+                          class="ml-5 rounded border border-[var(--ll-danger-border)]/70 bg-card/90 px-2 py-1 font-mono-num text-[10.5px] text-status-danger break-all"
+                        >
+                          $ {{ redactSensitiveString(extractEmergencyCommand(tc)) }}
+                        </div>
                       </div>
 
                       <!-- Interactive 1-Click Web SSH Launch Strip (typed backend uiAction) -->
@@ -3198,5 +3307,12 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </Transition>
+
+    <BreakGlassModal
+      v-model:open="breakGlassModalOpen"
+      :host-id="breakGlassTargetHost?.hostId ?? ''"
+      :host-name="breakGlassTargetHost?.hostName ?? ''"
+      @enabled="refreshPermissionsSummary()"
+    />
   </Teleport>
 </template>

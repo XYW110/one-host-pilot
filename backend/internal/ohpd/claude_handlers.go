@@ -581,10 +581,13 @@ func (s *Server) handleListClaudeModels(w http.ResponseWriter, r *http.Request) 
 // Per-Host AI Policy & Plan 2 Temporary Debug Shell
 // ============================================================================
 
-func (s *Server) buildHostPolicyDTO(host protocol.ServerNode, p *ClaudeHostPolicyRecord, now time.Time) protocol.ClaudeHostPolicyDTO {
+func (s *Server) buildHostPolicyDTO(host protocol.ServerNode, p *ClaudeHostPolicyRecord, globalKillSwitch bool, now time.Time) protocol.ClaudeHostPolicyDTO {
 	tier := "read_only"
 	debugEnabled := false
 	var expAt *time.Time
+	breakGlassEnabled := false
+	var bgExpAt *time.Time
+	bgReason := ""
 	hostNote := ""
 	updatedAt := ""
 	if p != nil {
@@ -593,16 +596,29 @@ func (s *Server) buildHostPolicyDTO(host protocol.ServerNode, p *ClaudeHostPolic
 		}
 		debugEnabled = p.DebugShellEnabled
 		expAt = p.DebugShellExpiresAt
+		breakGlassEnabled = p.BreakGlassEnabled
+		bgExpAt = p.BreakGlassExpiresAt
+		bgReason = p.BreakGlassReason
 		hostNote = p.HostNote
 		if !p.UpdatedAt.IsZero() {
 			updatedAt = p.UpdatedAt.UTC().Format(time.RFC3339)
 		}
 	}
-	active, remSec := s.isHostDebugShellActive(&ClaudeHostPolicyRecord{
+	rec := &ClaudeHostPolicyRecord{
 		PermissionTier:      tier,
 		DebugShellEnabled:   debugEnabled,
 		DebugShellExpiresAt: expAt,
-	}, now)
+		BreakGlassEnabled:   breakGlassEnabled,
+		BreakGlassExpiresAt: bgExpAt,
+		BreakGlassReason:    bgReason,
+	}
+	active, remSec := s.isHostDebugShellActive(rec, now)
+	bgActive, bgRemSec := s.isHostBreakGlassActive(rec, globalKillSwitch, now)
+	var bgExpStr *string
+	if bgExpAt != nil && !bgExpAt.IsZero() {
+		formatted := bgExpAt.UTC().Format(time.RFC3339)
+		bgExpStr = &formatted
+	}
 
 	return protocol.ClaudeHostPolicyDTO{
 		HostID:                 host.ID,
@@ -613,6 +629,11 @@ func (s *Server) buildHostPolicyDTO(host protocol.ServerNode, p *ClaudeHostPolic
 		DebugShellActive:       active,
 		DebugShellExpiresAt:    formatTimestamp(expAt),
 		DebugShellRemainingSec: remSec,
+		BreakGlassEnabled:      breakGlassEnabled,
+		BreakGlassActive:       bgActive,
+		BreakGlassExpiresAt:    bgExpStr,
+		BreakGlassRemainingSec: bgRemSec,
+		BreakGlassReason:       bgReason,
 		HostNote:               hostNote,
 		UpdatedAt:              updatedAt,
 	}
@@ -630,6 +651,7 @@ func (s *Server) handleListClaudeHostPolicies(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("list claude host policies failed: %v", err))
 		return
 	}
+	globalKS := s.isGlobalWriteKillSwitchOn(r.Context())
 	items := make([]protocol.ClaudeHostPolicyDTO, 0, len(hosts))
 	for _, h := range hosts {
 		var pPtr *ClaudeHostPolicyRecord
@@ -637,7 +659,7 @@ func (s *Server) handleListClaudeHostPolicies(w http.ResponseWriter, r *http.Req
 			rCopy := rec
 			pPtr = &rCopy
 		}
-		items = append(items, s.buildHostPolicyDTO(h, pPtr, now))
+		items = append(items, s.buildHostPolicyDTO(h, pPtr, globalKS, now))
 	}
 	writeJSON(w, http.StatusOK, protocol.ClaudeHostPoliciesResponse{Items: items})
 }
@@ -659,7 +681,7 @@ func (s *Server) handleGetClaudeHostPolicy(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load claude host policy failed: %v", err))
 		return
 	}
-	writeJSON(w, http.StatusOK, s.buildHostPolicyDTO(*host, p, now))
+	writeJSON(w, http.StatusOK, s.buildHostPolicyDTO(*host, p, s.isGlobalWriteKillSwitchOn(r.Context()), now))
 }
 
 func (s *Server) handlePutClaudeHostPolicy(w http.ResponseWriter, r *http.Request) {
@@ -698,6 +720,9 @@ func (s *Server) handlePutClaudeHostPolicy(w http.ResponseWriter, r *http.Reques
 	if tier == "disabled" {
 		cur.DebugShellEnabled = false
 		cur.DebugShellExpiresAt = nil
+		cur.BreakGlassEnabled = false
+		cur.BreakGlassExpiresAt = nil
+		cur.BreakGlassReason = ""
 	}
 
 	saved, err := s.store.UpsertClaudeHostPolicy(r.Context(), cur, now)
@@ -723,7 +748,7 @@ func (s *Server) handlePutClaudeHostPolicy(w http.ResponseWriter, r *http.Reques
 		ViaConfirmation: false,
 	})
 
-	writeJSON(w, http.StatusOK, s.buildHostPolicyDTO(*host, saved, now))
+	writeJSON(w, http.StatusOK, s.buildHostPolicyDTO(*host, saved, s.isGlobalWriteKillSwitchOn(r.Context()), now))
 }
 
 func (s *Server) handleToggleClaudeDebugShell(w http.ResponseWriter, r *http.Request) {
@@ -793,7 +818,7 @@ func (s *Server) handleToggleClaudeDebugShell(w http.ResponseWriter, r *http.Req
 		ViaConfirmation: false,
 	})
 
-	writeJSON(w, http.StatusOK, s.buildHostPolicyDTO(*host, saved, now))
+	writeJSON(w, http.StatusOK, s.buildHostPolicyDTO(*host, saved, s.isGlobalWriteKillSwitchOn(r.Context()), now))
 }
 
 // ============================================================================
@@ -1176,19 +1201,21 @@ func (s *Server) handleCompactClaudeSession(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "generate compact run token failed")
 		return
 	}
-	s.registerClaudeRunBinding(runToken, &claudeRunBinding{
-		runID:       runID,
-		sessionID:   sessionID,
-		interactive: false,
-	})
-	defer s.unregisterClaudeRunBinding(runToken)
-
 	timeoutSec := cfg.TimeoutSec
 	if timeoutSec < 30 {
 		timeoutSec = 120
 	}
 	runCtx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSec)*time.Second)
 	defer cancel()
+
+	s.registerClaudeRunBinding(runToken, &claudeRunBinding{
+		runID:       runID,
+		sessionID:   sessionID,
+		interactive: false,
+		runCtx:      runCtx,
+		cancel:      cancel,
+	})
+	defer s.unregisterClaudeRunBinding(runToken)
 
 	started := time.Now()
 	runRes, runErr := s.streamClaudeRunnerRun(runCtx, claudeRunnerRunRequest{

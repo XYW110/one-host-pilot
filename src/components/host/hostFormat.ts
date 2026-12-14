@@ -397,6 +397,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   claude_onepanel_cronjob_operate: 'AI 管理/执行 1Panel 计划任务',
   claude_onepanel_firewall_manage: 'AI 管理 1Panel 防火墙规则',
   claude_onepanel_database_backup: 'AI 备份 1Panel 数据库',
+  claude_break_glass_enable: '开启高危应急破窗',
+  claude_break_glass_disable: '关闭高危应急破窗',
+  claude_break_glass_emergency_stop: '执行 AI 一键急停',
+  claude_emergency_exec: '高危破窗命令执行',
 }
 
 /** 仅当存在中文映射时返回动作名称，未映射的原始英文 code 返回 null */

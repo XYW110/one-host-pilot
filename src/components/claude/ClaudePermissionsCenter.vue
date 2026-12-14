@@ -32,6 +32,7 @@ import {
   XCircle,
 } from 'lucide-vue-next'
 import { InkCard } from '@/components/looseleaf'
+import BreakGlassModal from '@/components/claude/BreakGlassModal.vue'
 import { Badge, Button, Input, Switch } from '@/components/ui'
 import { claudeApi } from '@/lib/claudeApi'
 import {
@@ -75,10 +76,13 @@ const overview = ref<ClaudePermissionsOverviewDTO | null>(null)
 const loadingOverview = ref(false)
 const overviewError = ref<string | null>(null)
 
-// Tab 1: Host tier quick switcher state
+// Tab 1: Host tier quick switcher & Break-Glass state
 const hostSearch = ref('')
 const savingHostId = ref<string | null>(null)
 const disablingDebugHostId = ref<string | null>(null)
+const disablingBreakGlassHostId = ref<string | null>(null)
+const breakGlassModalOpen = ref(false)
+const breakGlassModalHost = ref<{ hostId: string; hostName: string } | null>(null)
 
 // Tab 2: Tool permission matrix state
 type MatrixFilter = 'all' | 'sensitive' | 'overridden'
@@ -311,6 +315,35 @@ function debugRemainingFor(policy: ClaudeHostPolicyDTO): number {
     policy.debugShellRemainingSec,
     nowMs.value,
   )
+}
+
+function breakGlassRemainingFor(policy: ClaudeHostPolicyDTO): number {
+  if (globalKillSwitch.value || !policy.breakGlassActive || policy.permissionTier === 'disabled') {
+    return 0
+  }
+  return computeRemainingSeconds(
+    policy.breakGlassExpiresAt ?? undefined,
+    policy.breakGlassRemainingSec,
+    nowMs.value,
+  )
+}
+
+function openBreakGlassModalForHost(policy: ClaudeHostPolicyDTO) {
+  breakGlassModalHost.value = {
+    hostId: policy.hostId,
+    hostName: policy.hostName || policy.hostId,
+  }
+  breakGlassModalOpen.value = true
+}
+
+async function handleDisableBreakGlass(policy: ClaudeHostPolicyDTO) {
+  if (disablingBreakGlassHostId.value === policy.hostId) return
+  disablingBreakGlassHostId.value = policy.hostId
+  try {
+    await claudeStore.disableBreakGlass(policy.hostId)
+  } finally {
+    disablingBreakGlassHostId.value = null
+  }
 }
 
 function hostTierDescription(policy: ClaudeHostPolicyDTO): string {
@@ -1079,6 +1112,34 @@ onMounted(() => {
                 >
                   白名单生效中
                 </Badge>
+
+                <!-- Active High-Risk Break-Glass Live Pill + Disable + Emergency Stop -->
+                <span
+                  v-if="breakGlassRemainingFor(policy) > 0"
+                  class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ds-red-700)] bg-[var(--ds-red-700)] px-2 py-[1px] font-mono-num text-[10.5px] font-semibold text-white"
+                  :title="policy.breakGlassReason ? `破窗原因：${policy.breakGlassReason}` : '高危应急破窗生效中'"
+                >
+                  <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                  <span>高危破窗 {{ formatRemainingCountdown(breakGlassRemainingFor(policy)) }}</span>
+                  <button
+                    type="button"
+                    class="ml-0.5 inline-flex cursor-pointer items-center rounded bg-white/15 px-1.5 py-[0.5px] font-sans text-[10px] font-medium text-white hover:bg-white/25 disabled:opacity-50"
+                    :disabled="disablingBreakGlassHostId === policy.hostId"
+                    title="关闭此主机的高危应急破窗模式"
+                    @click="handleDisableBreakGlass(policy)"
+                  >
+                    关闭破窗
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex cursor-pointer items-center rounded bg-black/25 px-1.5 py-[0.5px] font-sans text-[10px] font-semibold text-white hover:bg-black/40 disabled:opacity-50"
+                    :disabled="claudeStore.emergencyStopping.value"
+                    title="立即关闭全部破窗主机、中断运行中任务并开启全局写急停"
+                    @click="claudeStore.emergencyStopBreakGlass()"
+                  >
+                    一键急停
+                  </button>
+                </span>
               </div>
 
               <p class="pl-4 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -1086,8 +1147,8 @@ onMounted(() => {
               </p>
             </div>
 
-            <!-- 4-Tier Compact Segmented Switcher -->
-            <div class="flex shrink-0 items-center gap-1.5">
+            <!-- 4-Tier Compact Segmented Switcher + Compact Break-Glass Trigger -->
+            <div class="flex shrink-0 flex-wrap items-center gap-1.5">
               <Loader2
                 v-if="savingHostId === policy.hostId"
                 class="h-3.5 w-3.5 animate-spin text-muted-foreground"
@@ -1112,6 +1173,19 @@ onMounted(() => {
                   {{ opt.label }}
                 </button>
               </div>
+
+              <Button
+                v-if="policy.permissionTier !== 'disabled' && breakGlassRemainingFor(policy) === 0"
+                type="button"
+                variant="destructive-outline"
+                size="xs"
+                class="shrink-0 whitespace-nowrap"
+                title="双次管理密码确认开启限时高危应急破窗（查杀木马/后门/应急修复）"
+                @click="openBreakGlassModalForHost(policy)"
+              >
+                <ShieldAlert class="h-3 w-3" />
+                <span>应急破窗</span>
+              </Button>
             </div>
           </div>
         </div>
@@ -1982,5 +2056,12 @@ onMounted(() => {
         </div>
       </InkCard>
     </div>
+
+    <BreakGlassModal
+      v-model:open="breakGlassModalOpen"
+      :host-id="breakGlassModalHost?.hostId ?? ''"
+      :host-name="breakGlassModalHost?.hostName ?? ''"
+      @enabled="loadOverview(true)"
+    />
   </div>
 </template>
