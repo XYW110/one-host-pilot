@@ -7,8 +7,10 @@ import {
   ChevronUp,
   HardDrive,
   Info,
+  Sparkles,
 } from 'lucide-vue-next'
 import type { DiskMount, HostDetailBundle, ProbeSamplePoint, ServerNode } from '@/types/domain'
+import { useClaudeStore } from '@/stores/claude'
 import { InkBadge, InkCard, MetricReading } from '@/components/looseleaf'
 import { Badge, Button } from '@/components/ui'
 import {
@@ -24,6 +26,7 @@ const props = defineProps<{
   focusId: string | null
 }>()
 
+const claudeStore = useClaudeStore()
 const showAllSamples = ref(false)
 const DEFAULT_SAMPLE_ROWS = 5
 
@@ -54,6 +57,7 @@ function diskCardStatus(disk: DiskMount) {
 }
 
 function diskBadgeStatus(disk: DiskMount) {
+  if (isDisconnected.value) return 'offline'
   if (disk.usedPct === null) return 'missing'
   if (isStale.value) return 'stale'
   if (disk.usedPct >= 90) return 'danger'
@@ -62,6 +66,7 @@ function diskBadgeStatus(disk: DiskMount) {
 }
 
 function diskBadgeLabel(disk: DiskMount): string {
+  if (isDisconnected.value) return '断联前快照'
   if (disk.usedPct === null) return '容量缺测'
   if (isStale.value) return '旧样本'
   if (disk.usedPct >= 90) return '高水位'
@@ -72,6 +77,27 @@ function diskBadgeLabel(disk: DiskMount): string {
 function formatCapacityPair(usedGb: number | null, totalGb: number | null): string | null {
   if (usedGb === null || totalGb === null) return null
   return `${usedGb.toFixed(1)} / ${totalGb.toFixed(1)} GB`
+}
+
+function analyzeDisk(disk: DiskMount) {
+  // 只填入挂载点与数值读数；设备名可能是带凭据的远程地址，备注也不进入草稿。
+  const { id, name } = props.host
+  const percent = (v: number | null) => v === null ? '缺测' : `${fmt1(v)}%`
+  const inode = disk.inodePct === null && isFatFilesystem(disk.fsType) ? '不适用' : percent(disk.inodePct)
+  const snapshot = isDisconnected.value ? '断联前快照' : isStale.value ? '旧样本' : '最近采样'
+  const query = new URLSearchParams({ tab: 'disks', focus: disk.id })
+  void claudeStore.openDraftWithScope(
+    {
+      type: 'host',
+      targetId: id,
+      label: name,
+      sublabel: '磁盘与挂载点',
+      routePath: `/hosts/${encodeURIComponent(id)}?${query}`,
+    },
+    `请只读分析当前主机的挂载点 ${JSON.stringify(disk.mountPoint)}。${snapshot}：空间使用率 ${percent(disk.usedPct)}，` +
+    `已用 / 总容量 ${formatCapacityPair(disk.usedGb, disk.totalGb) ?? '缺测'}，Inode 占比 ${inode}。` +
+    '请先核实数据时效，区分容量与 Inode 瓶颈，说明主要占用来源并给出安全建议，不读取文件内容、不执行清理或写入。',
+  )
 }
 
 /* ============================================================================
@@ -192,7 +218,7 @@ function fmt1(v: number | null): string {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="@container/disks min-w-0 space-y-4">
     <!-- 1. 实时趋势图（CPU / 内存 / 网络 RX & TX） -->
     <InkCard
       v-if="chronoSamples.length > 0"
@@ -222,7 +248,7 @@ function fmt1(v: number | null): string {
         </div>
       </template>
 
-      <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <div class="grid grid-cols-1 gap-3 @min-[760px]/disks:grid-cols-3">
         <!-- CPU 趋势 -->
         <div class="rounded-md border border-border bg-paper px-3 py-2.5">
           <div class="mb-1.5 flex items-baseline justify-between gap-2 text-xs">
@@ -371,12 +397,12 @@ function fmt1(v: number | null): string {
         <p class="text-xs text-ink-muted">当前暂无探针上报的磁盘挂载点数据。</p>
       </InkCard>
 
-      <div v-else class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+      <div v-else class="grid grid-cols-1 gap-2.5 @min-[710px]/disks:grid-cols-2">
         <div
           v-for="disk in detail.disks"
           :key="disk.id"
           :data-focus-id="disk.id"
-          class="rounded-[var(--ll-radius)]"
+          class="@container/mount min-w-0 rounded-[var(--ll-radius)]"
           :class="focusCardWrapperClass(focusId === disk.id)"
         >
           <InkCard
@@ -389,31 +415,35 @@ function fmt1(v: number | null): string {
           >
             <div class="space-y-2.5">
               <!-- 挂载点头部 -->
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-0">
+              <div class="flex items-start gap-2">
+                <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="font-mono-num text-sm font-semibold text-ink">
-                      {{ disk.mountPoint }}
-                    </span>
-                    <Badge variant="outline" size="xs" mono>
-                      {{ disk.fsType }}
-                    </Badge>
+                    <span class="font-mono-num text-sm font-semibold break-all text-ink">{{ disk.mountPoint }}</span>
+                    <Badge variant="outline" size="xs" mono>{{ disk.fsType }}</Badge>
+                    <InkBadge
+                      :status="diskBadgeStatus(disk)"
+                      :label="diskBadgeLabel(disk)"
+                      :dashed="isStale || disk.usedPct === null"
+                      size="xs"
+                    />
                   </div>
-                  <div class="mt-0.5 font-mono-num text-[11px] text-ink-muted">
+                  <div class="mt-0.5 font-mono-num text-[11px] break-all text-ink-muted">
                     设备：{{ disk.device }}
                   </div>
                 </div>
-
-                <InkBadge
-                  :status="diskBadgeStatus(disk)"
-                  :label="diskBadgeLabel(disk)"
-                  :dashed="isStale || disk.usedPct === null"
-                  size="xs"
-                />
+                <Button
+                  v-if="disk.mountPoint" size="sm" variant="outline" class="max-sm:min-h-10"
+                  :title="`为挂载点 ${disk.mountPoint} 填写分析草稿，不自动发送`"
+                  :aria-label="`AI 分析挂载点 ${disk.mountPoint}`"
+                  :disabled="claudeStore.preparingDraft.value"
+                  @click="analyzeDisk(disk)"
+                >
+                  <Sparkles class="h-3.5 w-3.5 text-marker" /> AI 分析
+                </Button>
               </div>
 
               <!-- 读数：容量使用率 + Inode 占比（FAT 文件系统无 Inode 概念，展示不适用） -->
-              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-2 @min-[350px]/mount:grid-cols-2">
                 <div class="rounded-md border border-border/70 bg-paper px-2.5 py-2">
                   <MetricReading
                     label="空间使用率"

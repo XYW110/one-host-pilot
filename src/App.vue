@@ -4,6 +4,8 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Loader2 } from 'lucide-vue-next'
 import LoginGate from '@/components/auth/LoginGate.vue'
 import AppShell from '@/components/layout/AppShell.vue'
+import GlobalSearch from '@/components/layout/GlobalSearch.vue'
+import { useClaudeStore } from '@/stores/claude'
 import { setUnauthorizedHandler } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { useOnboardingStore } from '@/stores/onboarding'
@@ -68,6 +70,7 @@ watch(
       void ensureOnboardingChecked()
     } else {
       opsStore.stopPolling()
+      useClaudeStore().clearComposerDrafts()
       onboardingStore.resetOnLogout()
     }
   },
@@ -115,5 +118,6 @@ onBeforeUnmount(() => {
 
   <AppShell v-else>
     <RouterView />
+    <GlobalSearch />
   </AppShell>
 </template>

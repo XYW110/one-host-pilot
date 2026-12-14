@@ -81,7 +81,9 @@ import type {
   PluginSettingDTO,
   PluginSettingsDTO,
   ProbeEndpointResponse,
+  HostTrendPoint,
   ProbeSamplePoint,
+  RuntimeIndexItem,
   Project,
   RegisteredDomain,
   RegisterHostRequest,
@@ -834,6 +836,16 @@ export const ohpApi = {
   async listHosts(): Promise<ServerNode[]> {
     const { data } = await requestJson<ServerNode[]>('/hosts')
     return Array.isArray(data) ? data.map(normalizeServerNode) : []
+  },
+
+  async listRuntimeIndex(signal: AbortSignal): Promise<RuntimeIndexItem[]> {
+    const { data } = await requestJson<RuntimeIndexItem[]>('/search/runtimes', { signal })
+    return data
+  },
+
+  async listHostTrends(signal: AbortSignal): Promise<Record<string, HostTrendPoint[]>> {
+    const { data } = await requestJson<Record<string, HostTrendPoint[]>>('/monitoring/host-trends', { signal })
+    return data
   },
 
   async getHostDetail(hostId: string, historyLimit = 60): Promise<ApiHostDetailBundle> {

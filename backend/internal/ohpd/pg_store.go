@@ -709,6 +709,41 @@ func (s *PGStore) ListHosts(ctx context.Context, now time.Time) ([]protocol.Serv
 	return nodes, nil
 }
 
+// ListHostTrends bounds each host's index scan before sorting the small result
+// chronologically. Order by receipt (not probe clock), as in GetHostDetail.
+func (s *PGStore) ListHostTrends(ctx context.Context, limit int) (map[string][]protocol.HostTrendPoint, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT h.id, m.collected_at, m.cpu_pct, m.mem_used_gb, m.mem_total_gb, m.is_repeated_sample
+		FROM hosts h
+		CROSS JOIN LATERAL (
+			SELECT id, received_at, collected_at, cpu_pct, mem_used_gb, mem_total_gb, is_repeated_sample
+			FROM host_metric_snapshots
+			WHERE host_id = h.id
+			ORDER BY received_at DESC, id DESC LIMIT $1
+		) m
+		ORDER BY h.id, m.received_at, m.id
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list host trends: %w", err)
+	}
+	defer rows.Close()
+
+	trends := make(map[string][]protocol.HostTrendPoint)
+	for rows.Next() {
+		var id string
+		var at time.Time
+		var used, total *float64
+		var p protocol.HostTrendPoint
+		if err := rows.Scan(&id, &at, &p.CPUPct, &used, &total, &p.IsRepeated); err != nil {
+			return nil, fmt.Errorf("scan host trend: %w", err)
+		}
+		p.At = at.UTC().Format(time.RFC3339)
+		p.MemPct = ComputeMemPct(used, total)
+		trends[id] = append(trends[id], p)
+	}
+	return trends, rows.Err()
+}
+
 // GetHost returns a single ServerNode by ID.
 func (s *PGStore) GetHost(ctx context.Context, hostID string, now time.Time) (*protocol.ServerNode, error) {
 	var (

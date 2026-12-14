@@ -89,7 +89,16 @@ const pendingCleanup = ref<{
 const cleaningUp = ref(false)
 
 // Chat composer state
-const draft = ref('')
+const draft = claudeStore.composerDraft
+const composer = ref<HTMLTextAreaElement>()
+watch(claudeStore.draftOpened, async (revision) => {
+  if (!revision) return
+  showHistory.value = false
+  floatingMinimized.value = false
+  await nextTick()
+  composer.value?.focus({ preventScroll: true })
+  composer.value?.setSelectionRange(0, 0)
+})
 const messagesEl = ref<HTMLElement | null>(null)
 const showThinkingPopover = ref(false)
 
@@ -232,8 +241,28 @@ function clampExistingFloatPos() {
   floatPos.value = clampFloatPosition(floatPos.value.left, floatPos.value.top, w, h)
 }
 
+// Keep the draft and send button above the soft keyboard on mobile browsers.
+const mobileViewport = ref<CSSProperties>({})
+function syncMobileViewport() {
+  const viewport = window.visualViewport
+  mobileViewport.value = viewport && window.innerWidth < 640 && viewport.scale === 1
+    ? { top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }
+    : {}
+}
+watch(claudeStore.isOpen, (open, _, onCleanup) => {
+  if (!open) return
+  syncMobileViewport()
+  const viewport = window.visualViewport
+  viewport?.addEventListener('resize', syncMobileViewport)
+  viewport?.addEventListener('scroll', syncMobileViewport)
+  onCleanup(() => {
+    viewport?.removeEventListener('resize', syncMobileViewport)
+    viewport?.removeEventListener('scroll', syncMobileViewport)
+  })
+}, { immediate: true })
+
 const floatingPanelStyle = computed<CSSProperties>(() => {
-  if (!isFloatingLayout.value) return {}
+  if (!isFloatingLayout.value) return mobileViewport.value
   const width = floatingMinimized.value
     ? `min(${FLOAT_MINIMIZED_W}px, 92vw)`
     : `min(${floatWidth.value}px, 94vw)`
@@ -1636,7 +1665,7 @@ function handleDocumentPointerDown(event: PointerEvent) {
 
 async function handleSend(preset?: string) {
   const text = (preset ?? draft.value).trim()
-  if (!text || claudeStore.isResponding.value) return
+  if (!text || claudeStore.isResponding.value || claudeStore.preparingDraft.value) return
   if (!effectiveModel.value) {
     opsStore.setFeedback('warn', '尚未获取模型，请先点击模型旁的刷新按钮拉取或在设置中添加自定义模型。')
     return
@@ -1652,7 +1681,7 @@ async function handleSend(preset?: string) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Enter' && !event.shiftKey) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault()
     void handleSend()
   }
@@ -1785,7 +1814,7 @@ onBeforeUnmount(() => {
               ]
             : [
                 'inset-y-0 right-0 h-dvh',
-                isDockedLayout ? 'w-[440px]' : 'w-[500px] max-w-[95vw]',
+                isDockedLayout ? 'w-[440px]' : 'w-[500px] max-w-[95vw] max-sm:max-w-full max-sm:pb-[env(safe-area-inset-bottom)]',
                 isLooseleaf
                   ? 'border-l-[1.5px] border-[var(--ll-border-strong)] bg-paper text-ink shadow-[-4px_0_0_rgba(28,25,21,0.16)]'
                   : 'border-l border-border bg-card text-foreground shadow-[var(--ds-shadow-modal)]',
@@ -1795,7 +1824,7 @@ onBeforeUnmount(() => {
         <!-- Top Header Bar (Draggable in Floating Mode) -->
         <header
           :class="[
-            'flex shrink-0 items-center justify-between gap-2 px-3 py-2',
+            'flex shrink-0 items-center justify-between gap-2 px-3 py-2 max-sm:[&_button]:min-h-[40px] max-sm:[&_button]:min-w-[40px]',
             floatingMinimized && isFloatingLayout
               ? ''
               : isLooseleaf
@@ -1908,7 +1937,7 @@ onBeforeUnmount(() => {
               variant="ghost"
               size="icon-sm"
               class="h-7 w-7"
-              :class="isFloatingLayout ? 'bg-accent text-[var(--ll-marker)]' : ''"
+              :class="isFloatingLayout ? 'bg-accent text-[var(--ll-marker)]' : 'max-sm:hidden'"
               :title="
                 isFloatingLayout
                   ? '当前为独立悬浮窗（可拖拽/缩放），点击收回侧边栏'
@@ -3062,10 +3091,13 @@ onBeforeUnmount(() => {
         >
           <form class="flex items-end gap-2" @submit.prevent="handleSend()">
             <textarea
+              ref="composer"
               v-model="draft"
-              rows="2"
+              :rows="draft.length > 80 ? 5 : 2"
+              aria-label="AI 消息草稿"
+              class="min-w-0 max-sm:text-[16px] sm:text-[13px]"
               placeholder="输入运维排查或修复指令（Enter 发送，Shift+Enter 换行）…"
-              :disabled="claudeStore.isResponding.value"
+              :disabled="claudeStore.isResponding.value || claudeStore.preparingDraft.value"
               :class="
                 isLooseleaf
                   ? 'll-ink-shadow-sm min-h-[52px] max-h-32 flex-1 resize-none rounded-[var(--ll-radius)] border-[1.5px] border-[var(--ll-border)] bg-surface px-2.5 py-2 text-xs leading-relaxed text-ink placeholder:text-ink-faint focus:border-[var(--ll-marker)] focus:outline-none disabled:opacity-60'
@@ -3095,7 +3127,7 @@ onBeforeUnmount(() => {
               variant="default"
               size="default"
               class="h-[52px] shrink-0 px-3"
-              :disabled="!draft.trim()"
+              :disabled="!draft.trim() || claudeStore.preparingDraft.value"
             >
               <SendHorizontal class="h-3.5 w-3.5" />
               <span>发送</span>
@@ -3103,7 +3135,7 @@ onBeforeUnmount(() => {
           </form>
 
           <!-- Composer Footer: Model + Live Refresh + Starry Thinking Effort Popover -->
-          <div data-thinking-popover class="relative flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div data-thinking-popover class="relative flex flex-wrap items-center justify-between gap-2 text-[11px] max-sm:[&_button]:min-h-[40px] max-sm:[&_button]:min-w-[40px] max-sm:[&_select]:min-h-[40px] max-sm:[&_select]:max-w-[43vw] max-sm:[&_select]:text-[16px]">
             <div class="flex min-w-0 flex-wrap items-center gap-1.5">
               <div class="inline-flex min-w-0 items-center gap-1">
                 <select

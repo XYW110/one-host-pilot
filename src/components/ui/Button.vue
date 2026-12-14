@@ -39,8 +39,8 @@ const looseleafButtonVariants = cva(
       size: {
         xs: 'h-6 px-2 text-[11px]',
         sm: 'h-7 px-2.5 text-xs',
-        default: 'h-8 px-3 text-[13px]',
-        lg: 'h-9 px-4 text-sm',
+        default: 'h-[34px] px-3 text-[13px] max-sm:min-h-[40px]',
+        lg: 'h-[38px] px-4 text-[14px] max-sm:min-h-[44px]',
         icon: 'h-8 w-8 p-0',
         'icon-sm': 'h-7 w-7 p-0',
       },
@@ -73,8 +73,8 @@ const geistButtonVariants = cva(
       size: {
         xs: 'h-6 px-2 text-[11px]',
         sm: 'h-7 px-2.5 text-xs',
-        default: 'h-8 px-3 text-[13px]',
-        lg: 'h-9 px-4 text-sm',
+        default: 'h-[34px] px-3 text-[13px] max-sm:min-h-[40px]',
+        lg: 'h-[38px] px-4 text-[14px] max-sm:min-h-[44px]',
         icon: 'h-8 w-8 p-0',
         'icon-sm': 'h-7 w-7 p-0',
       },

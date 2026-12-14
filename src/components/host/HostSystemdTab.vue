@@ -8,13 +8,13 @@ import {
   FileCode2,
   Play,
   RefreshCw,
-  RotateCcw,
   Sparkles,
-  Square,
   Terminal,
 } from 'lucide-vue-next'
 import type { CollectorState, ServerNode, SystemdUnit } from '@/types/domain'
-import { useClaudeStore } from '@/stores/claude'
+import { useHostDraft } from './hostDraft'
+import HostActionMenu from './HostActionMenu.vue'
+import HostLogViewer from './HostLogViewer.vue'
 import { useOpsStore } from '@/stores/ops'
 import { InkBadge, InkCard } from '@/components/looseleaf'
 import { Badge, Button, Input } from '@/components/ui'
@@ -36,18 +36,11 @@ const props = defineProps<{
 
 const router = useRouter()
 const opsStore = useOpsStore()
-const claudeStore = useClaudeStore()
+const { openDraft } = useHostDraft(() => props.host, 'systemd')
 
 function diagnoseUnit(unit: SystemdUnit) {
-  claudeStore.askWithScope(
-    {
-      type: 'host',
-      targetId: props.host.id,
-      label: props.host.name,
-      sublabel: `systemd · ${unit.name}`,
-      routePath: `/hosts/${props.host.id}?tab=systemd&focus=${encodeURIComponent(unit.id)}`,
-    },
-    `请排查主机「${props.host.name}」(${props.host.id}) 上的 systemd 单元 ${unit.name}（状态：${unit.activeState}/${unit.subState}，开机自启：${unit.enabled ? '是' : '否'}）。请查看其 unit 配置和最近 journalctl 日志，分析状态或潜在故障。`,
+  void openDraft(unit.name, unit.id,
+    `请排查主机「${props.host.name}」(${props.host.id}) 上的 systemd 单元 ${unit.name}（状态：${unit.activeState}/${unit.subState}，开机自启：${unit.enabled ? '是' : '否'}）。请查看其 unit 配置和最近 journalctl 日志，分析状态或潜在故障。请勿读取密钥文件。`,
   )
 }
 
@@ -76,22 +69,26 @@ const abnormalCount = computed(
   () => props.units.filter((u) => u.activeState !== 'active').length,
 )
 
-// 聚焦时自动展开并确保不被筛选或 exited 折叠隐藏
+const focusedUnit = computed(() => props.focusId
+  ? props.units.find(u => u.id === props.focusId) ?? props.units.find(u => u.name === props.focusId)
+  : undefined)
+
+watch(() => props.host.id, () => {
+  editorOpen.value = false
+  editingUnitName.value = null
+  expandedIds.value.clear()
+})
+
+// Watch the resolved ID, not the polled object: support late data without resetting user filters on every refresh.
 watch(
-  () => props.focusId,
-  (id) => {
-    if (!id) return
-    const target = props.units.find((u) => u.id === id || u.name === id)
-    if (target) {
-      const next = new Set(expandedIds.value)
-      next.add(target.id)
-      expandedIds.value = next
-      statusFilter.value = 'all'
-      keyword.value = ''
-      if (isExitedOneshot(target)) {
-        showExited.value = true
-      }
-    }
+  [() => props.host.id, () => props.focusId, () => focusedUnit.value?.id],
+  () => {
+    const unit = focusedUnit.value
+    if (!unit) return
+    expandedIds.value.add(unit.id)
+    statusFilter.value = 'all'
+    keyword.value = ''
+    if (isExitedOneshot(unit)) showExited.value = true
   },
   { immediate: true },
 )
@@ -199,7 +196,7 @@ function formatUnitMemory(unit: SystemdUnit): string {
   return formatMemoryMb(unit.memoryMb)
 }
 
-function requestSystemd(unit: SystemdUnit, verb: 'reload' | 'restart' | 'start' | 'stop') {
+function requestSystemd(unit: SystemdUnit, verb: 'reload' | 'start') {
   opsStore.requestSystemdAction(props.host.id, unit.name, verb)
 }
 
@@ -221,7 +218,7 @@ function linkedServiceName(serviceId: string | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-3">
+  <div class="min-w-0 space-y-3 max-md:[&_button]:min-h-10 max-md:[&_input]:min-h-10">
     <CollectorStatusNotice
       v-if="isCollectorDegraded"
       :state="collectorState"
@@ -277,7 +274,7 @@ function linkedServiceName(serviceId: string | undefined): string {
         <Input
           v-model="keyword"
           size="sm"
-          placeholder="筛选单元名或描述…"
+          aria-label="筛选单元名或描述" placeholder="筛选单元名或描述…"
         />
       </div>
     </div>
@@ -304,8 +301,8 @@ function linkedServiceName(serviceId: string | undefined): string {
       padding="none"
     >
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[740px] border-collapse text-left text-xs">
-          <thead>
+        <table class="w-full border-collapse text-left text-xs max-md:block md:min-w-[700px]">
+          <thead class="max-md:hidden">
             <tr class="border-b border-border bg-muted/40 text-[11px] text-ink-muted">
               <th class="py-2 pl-3 pr-2 font-medium">服务单元</th>
               <th class="py-2 px-2 font-medium">状态</th>
@@ -314,27 +311,29 @@ function linkedServiceName(serviceId: string | undefined): string {
               <th class="py-2 pl-2 pr-3 text-right font-medium">操作</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-border/60">
+          <tbody class="divide-y divide-border/60 max-md:block">
             <template v-for="unit in filteredUnits" :key="unit.id">
               <tr
-                :data-focus-id="unit.id"
-                class="cursor-pointer transition-colors hover:bg-surface-hover"
+                :data-focus-id="unit.id === focusedUnit?.id ? focusId : unit.id"
+                class="cursor-pointer transition-colors hover:bg-surface-hover max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:p-2 max-md:[&>td]:px-1"
                 :class="[
-                  isExitedOneshot(unit) ? 'opacity-75' : '',
-                  focusFrameClass(focusId === unit.id || focusId === unit.name),
+                  isExitedOneshot(unit) && focusedUnit?.id !== unit.id ? 'opacity-75' : '',
+                  focusFrameClass(focusedUnit?.id === unit.id),
                 ]"
                 @click="toggleExpand(unit.id)"
               >
                 <!-- 单元名 + 简要描述 -->
                 <td class="py-1.5 pl-3 pr-2">
                   <div class="flex items-start gap-1.5">
-                    <span class="mt-0.5 text-ink-faint">
-                      <ChevronDown v-if="expandedIds.has(unit.id)" class="h-3.5 w-3.5" />
-                      <ChevronRight v-else class="h-3.5 w-3.5" />
-                    </span>
+                    <button type="button" class="shrink-0 cursor-pointer text-ink-muted max-md:px-1"
+                      :aria-expanded="expandedIds.has(unit.id)" :aria-label="`切换 ${unit.name} 的详情`"
+                      @click.stop="toggleExpand(unit.id)">
+                      <ChevronDown v-if="expandedIds.has(unit.id)" class="h-4 w-4" />
+                      <ChevronRight v-else class="h-4 w-4" />
+                    </button>
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="font-mono-num font-medium text-ink">
+                        <span class="break-all font-mono-num font-medium text-ink max-md:text-[13px]">
                           {{ unit.name }}
                         </span>
                         <Badge
@@ -348,7 +347,7 @@ function linkedServiceName(serviceId: string | undefined): string {
                       </div>
                       <p
                         v-if="unit.description"
-                        class="max-w-[300px] truncate text-[11px] text-ink-muted"
+                        class="truncate md:max-w-[300px] text-[11px] text-ink-muted"
                         :title="unit.description"
                       >
                         {{ unit.description }}
@@ -389,14 +388,18 @@ function linkedServiceName(serviceId: string | undefined): string {
                 </td>
 
                 <!-- 操作按钮 -->
-                <td class="whitespace-nowrap py-1.5 pl-2 pr-3 text-right" @click.stop>
-                  <div class="inline-flex items-center justify-end gap-1">
+                <td class="whitespace-nowrap py-1.5 pl-2 pr-3 text-right max-md:col-span-2" @click.stop>
+                  <div class="inline-flex flex-wrap items-center justify-end gap-1 max-md:w-full max-md:[&_button]:min-w-10">
+                    <Button v-if="unit.recentLogs.length" size="xs" variant="ghost" :aria-expanded="expandedIds.has(unit.id)"
+                      class="text-ink-2 max-md:mr-auto" @click="toggleExpand(unit.id)">
+                      <Terminal class="h-3.5 w-3.5" />{{ expandedIds.has(unit.id) ? '收起' : '日志' }}
+                    </Button>
                     <Button
                       size="xs"
                       variant="ghost"
                       class="h-6 px-1.5 text-[11px] text-marker hover:bg-marker/10 hover:text-marker"
-                      :title="`让 Claude AI 诊断 ${unit.name}`"
-                      aria-label="AI 诊断服务"
+                      :title="`准备 ${unit.name} 的 AI 诊断草稿`"
+                      aria-label="AI 诊断草稿"
                       @click="diagnoseUnit(unit)"
                     >
                       <Sparkles class="h-3 w-3" />
@@ -409,7 +412,7 @@ function linkedServiceName(serviceId: string | undefined): string {
                       @click="openUnitEditor(unit)"
                     >
                       <FileCode2 class="h-3 w-3" />
-                      编辑启动文件
+                      启动文件
                     </Button>
                     <Button
                       size="xs"
@@ -420,51 +423,20 @@ function linkedServiceName(serviceId: string | undefined): string {
                       <RefreshCw class="h-3 w-3" />
                       重载
                     </Button>
-                    <Button
-                      size="xs"
-                      :variant="unit.activeState === 'failed' ? 'default' : 'outline'"
-                      class="h-6 px-2 text-[11px]"
-                      @click="requestSystemd(unit, 'restart')"
-                    >
-                      <RotateCcw class="h-3 w-3" />
-                      重启
+                    <Button v-if="unit.activeState !== 'active'" size="xs" variant="default" @click="requestSystemd(unit, 'start')">
+                      <Play class="h-3 w-3" />启动
                     </Button>
-                    <Button
-                      v-if="unit.activeState !== 'active'"
-                      size="xs"
-                      variant="default"
-                      class="h-6 px-2 text-[11px]"
-                      @click="requestSystemd(unit, 'start')"
-                    >
-                      <Play class="h-3 w-3" />
-                      启动
-                    </Button>
-                    <Button
-                      v-else
-                      size="xs"
-                      variant="ghost"
-                      class="h-6 px-1.5 text-[11px] text-status-danger hover:bg-status-danger-bg hover:text-status-danger disabled:cursor-not-allowed disabled:opacity-40"
-                      :disabled="unit.name === 'ohpd.service'"
-                      :title="
-                        unit.name === 'ohpd.service'
-                          ? '系统保护：禁止通过面板停止控制端主服务，避免失联'
-                          : '停止该服务'
-                      "
-                      @click="requestSystemd(unit, 'stop')"
-                    >
-                      <Square class="h-3 w-3" />
-                      停
-                    </Button>
+                    <HostActionMenu :host-id="host.id" :target="unit" />
                   </div>
                 </td>
               </tr>
 
               <!-- 展开详情（描述、关联服务、仅在有日志时显示日志块） -->
-              <tr v-if="expandedIds.has(unit.id)" class="bg-muted/20">
-                <td colspan="5" class="px-4 py-2.5">
+              <tr v-if="expandedIds.has(unit.id)" class="bg-muted/20 max-md:block">
+                <td colspan="5" class="break-words px-4 py-2.5 max-md:block max-md:px-2">
                   <div class="space-y-2 text-[11px]">
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-ink-2">
-                      <span>描述：{{ unit.description || '—' }}</span>
+                      <span class="break-all">描述：{{ unit.description || '—' }}</span>
                       <span>
                         开机自启：<strong class="font-medium text-ink">{{ unit.enabled ? '是' : '否' }}</strong>
                       </span>
@@ -489,19 +461,9 @@ function linkedServiceName(serviceId: string | undefined): string {
                       </Button>
                     </div>
 
-                    <div
-                      v-if="unit.recentLogs.length > 0"
-                      class="rounded-md border border-border bg-paper p-2"
-                    >
-                      <div class="mb-1 flex items-center justify-between text-[10.5px] text-ink-muted">
-                        <span class="inline-flex items-center gap-1">
-                          <Terminal class="h-3 w-3" />
-                          journald 最近日志 ({{ unit.name }})
-                        </span>
-                        <span class="font-mono-num">{{ unit.recentLogs.length }} 行</span>
-                      </div>
-                      <pre class="overflow-x-auto whitespace-pre-wrap break-all font-mono-num text-[11px] leading-relaxed text-ink">{{ unit.recentLogs.join('\n') }}</pre>
-                    </div>
+                    <HostLogViewer v-if="unit.recentLogs.length" :key="`${host.id}:${unit.id}`"
+                      source="systemd" :host="host" :target="unit" :lines="unit.recentLogs" />
+                    <p v-else class="text-ink-muted">该单元暂无 journald 日志。</p>
                   </div>
                 </td>
               </tr>

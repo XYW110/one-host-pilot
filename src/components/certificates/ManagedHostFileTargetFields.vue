@@ -179,21 +179,22 @@ function handleReloadActionChange(next: string) {
     <!-- 探针采集 Nginx 站点一键回填 -->
     <div class="space-y-1.5 rounded-md border border-border/80 bg-muted/20 p-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink">
+        <span class="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
           <Sparkles class="h-3.5 w-3.5 text-ink-muted" />
           <span>从探针 Nginx 站点一键带入路径</span>
         </span>
-        <span v-if="loadingHostDetail" class="inline-flex items-center gap-1 text-[10.5px] text-ink-muted">
+        <span v-if="loadingHostDetail" class="inline-flex items-center gap-1 text-[12px] text-ink-muted">
           <RefreshCw class="h-3 w-3 animate-spin" />
           <span>读取探针站点…</span>
         </span>
         <Badge v-else-if="nginxSites.length > 0" variant="secondary" size="xs" mono>
           发现 {{ nginxSites.length }} 个站点
         </Badge>
-        <span v-else class="text-[10.5px] text-ink-faint">该主机暂无探针 Nginx 站点，可手工录入路径</span>
+        <span v-else class="text-[12px] text-ink-faint">该主机暂无探针 Nginx 站点，可手工录入路径</span>
       </div>
 
       <Select
+        content-class="cert-options"
         v-if="nginxSites.length > 0"
         :model-value="selectedNginxSiteId"
         :options="nginxSiteOptions"
@@ -202,8 +203,8 @@ function handleReloadActionChange(next: string) {
         class="w-full"
         @update:model-value="handleSelectNginxSite"
       />
-      <p v-if="hostDetailError" class="text-[10.5px] text-status-warn">{{ hostDetailError }}</p>
-      <p class="text-[10.5px] text-ink-muted">
+      <p v-if="hostDetailError" class="text-[12px] text-status-warn">{{ hostDetailError }}</p>
+      <p class="text-[12px] text-ink-muted">
         探针仅只读采集配置中的 <code class="font-mono-num">ssl_certificate</code> 与
         <code class="font-mono-num">ssl_certificate_key</code> 路径字符串；回填后仍可手工修改。
       </p>
@@ -212,7 +213,7 @@ function handleReloadActionChange(next: string) {
     <!-- 证书与私钥绝对路径 -->
     <div class="grid gap-2.5 sm:grid-cols-2">
       <label class="block space-y-1">
-        <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+        <span class="inline-flex items-center gap-1 text-[13px] font-medium text-ink-muted">
           <span>证书公钥链路径（fullchain.pem · 0644）</span>
         </span>
         <Input
@@ -225,7 +226,7 @@ function handleReloadActionChange(next: string) {
       </label>
 
       <label class="block space-y-1">
-        <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+        <span class="inline-flex items-center gap-1 text-[13px] font-medium text-ink-muted">
           <FileKey2 class="h-3 w-3" />
           <span>证书私钥路径（privkey.pem · 0600）</span>
         </span>
@@ -239,15 +240,16 @@ function handleReloadActionChange(next: string) {
       </label>
     </div>
 
-    <p class="text-[10.5px] text-ink-muted">
+    <p class="text-[12px] text-ink-muted">
       强制规范绝对路径（拒绝 <code class="font-mono-num">..</code>、同路径冲突、符号链接逃逸及
       <code class="font-mono-num">/proc /sys /dev /boot /etc/systemd /etc/pam.d /etc/sudoers</code> 等危险目录）；覆盖前自动备份并原子替换。
     </p>
 
     <!-- 重载动作选择 -->
     <div class="space-y-1.5">
-      <span class="block text-[11px] font-medium text-ink-muted">文件替换后的服务重载动作</span>
+      <span class="block text-[13px] font-medium text-ink-muted">文件替换后的服务重载动作</span>
       <Select
+        content-class="cert-options"
         :model-value="modelValue.reloadAction"
         :options="RELOAD_ACTION_OPTIONS"
         size="sm"
@@ -255,7 +257,7 @@ function handleReloadActionChange(next: string) {
         class="w-full"
         @update:model-value="handleReloadActionChange"
       />
-      <p class="text-[10.5px] text-ink-muted">{{ currentReloadMeta.description }}</p>
+      <p class="text-[12px] text-ink-muted">{{ currentReloadMeta.description }}</p>
     </div>
 
     <!-- systemd unit 输入与快捷带入 -->
@@ -264,7 +266,7 @@ function handleReloadActionChange(next: string) {
       class="space-y-1.5 rounded-md border border-border/80 bg-muted/15 p-2.5"
     >
       <label class="block space-y-1">
-        <span class="text-[11px] font-medium text-ink-muted">systemd Unit 名称（禁止操作 ohpd.service）</span>
+        <span class="text-[13px] font-medium text-ink-muted">systemd Unit 名称（禁止操作 ohpd.service）</span>
         <Input
           :model-value="modelValue.systemdUnit ?? ''"
           size="sm"
@@ -274,12 +276,12 @@ function handleReloadActionChange(next: string) {
         />
       </label>
       <div v-if="systemdUnitSuggestions.length > 0" class="flex flex-wrap items-center gap-1 pt-0.5">
-        <span class="text-[10.5px] text-ink-muted">快捷选择：</span>
+        <span class="text-[12px] text-ink-muted">快捷选择：</span>
         <button
           v-for="u in systemdUnitSuggestions"
           :key="u"
           type="button"
-          class="font-mono-num cursor-pointer rounded border border-border bg-card px-1.5 py-0.5 text-[10.5px] text-ink-2 hover:border-ink-muted hover:text-ink"
+          class="font-mono-num cursor-pointer rounded border border-border bg-card px-1.5 py-0.5 text-[12px] text-ink-2 hover:border-ink-muted hover:text-ink"
           @click="patchConfig({ systemdUnit: u })"
         >
           {{ u }}
@@ -293,7 +295,7 @@ function handleReloadActionChange(next: string) {
       class="space-y-1.5 rounded-md border border-border/80 bg-muted/15 p-2.5"
     >
       <label class="block space-y-1">
-        <span class="text-[11px] font-medium text-ink-muted">Docker 容器名称</span>
+        <span class="text-[13px] font-medium text-ink-muted">Docker 容器名称</span>
         <Input
           :model-value="modelValue.dockerContainer ?? ''"
           size="sm"
@@ -303,12 +305,12 @@ function handleReloadActionChange(next: string) {
         />
       </label>
       <div v-if="dockerContainerSuggestions.length > 0" class="flex flex-wrap items-center gap-1 pt-0.5">
-        <span class="text-[10.5px] text-ink-muted">快捷选择：</span>
+        <span class="text-[12px] text-ink-muted">快捷选择：</span>
         <button
           v-for="c in dockerContainerSuggestions"
           :key="c"
           type="button"
-          class="font-mono-num cursor-pointer rounded border border-border bg-card px-1.5 py-0.5 text-[10.5px] text-ink-2 hover:border-ink-muted hover:text-ink"
+          class="font-mono-num cursor-pointer rounded border border-border bg-card px-1.5 py-0.5 text-[12px] text-ink-2 hover:border-ink-muted hover:text-ink"
           @click="patchConfig({ dockerContainer: c })"
         >
           {{ c }}
@@ -321,7 +323,7 @@ function handleReloadActionChange(next: string) {
       v-if="modelValue.reloadAction === 'custom_shell'"
       class="space-y-2.5 rounded-md border border-[var(--ll-warn-border)] bg-status-warn-bg/50 p-3"
     >
-      <div class="flex items-start gap-2 text-[11px] text-status-warn">
+      <div class="flex items-start gap-2 text-[13px] text-status-warn">
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <div class="space-y-0.5">
           <div class="font-semibold">自定义后置 Shell 安全护栏（保存将触发二次确认）</div>
@@ -334,14 +336,14 @@ function handleReloadActionChange(next: string) {
       </div>
 
       <label class="block space-y-1">
-        <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink">
+        <span class="inline-flex items-center gap-1 text-[13px] font-medium text-ink">
           <Terminal class="h-3 w-3 text-ink-muted" />
           <span>自定义后置命令（sh -c）</span>
         </span>
         <textarea
           :value="modelValue.customShellCommand ?? ''"
           rows="2"
-          class="font-mono-num w-full rounded-[6px] border border-border bg-card px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-[var(--ds-gray-alpha-600)] focus:outline-none"
+          class="font-mono-num w-full rounded-[6px] border border-border bg-card px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-faint focus:border-marker focus:outline-none"
           placeholder="例如：caddy reload --config /etc/caddy/Caddyfile"
           @input="patchConfig({ customShellCommand: ($event.target as HTMLTextAreaElement).value })"
         />
@@ -349,8 +351,8 @@ function handleReloadActionChange(next: string) {
 
       <div class="flex items-center justify-between gap-2 rounded border border-border/70 bg-card px-2.5 py-2">
         <div class="space-y-0.5">
-          <div class="text-[11.5px] font-medium text-ink">命令非零退出时自动回滚备份证书与私钥</div>
-          <div class="text-[10.5px] text-ink-muted">
+          <div class="text-[13px] font-medium text-ink">命令非零退出时自动回滚备份证书与私钥</div>
+          <div class="text-[12px] text-ink-muted">
             默认开启；关闭后命令失败将保留新写入的证书文件并标记该目标失败。
           </div>
         </div>

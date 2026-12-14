@@ -249,7 +249,7 @@ onUnmounted(() => {
           </div>
           <h3>支持你常用的模型，AI 排障过程看得见、控得住</h3>
           <p>
-            自由接入 <strong>Claude、DeepSeek、OpenAI、Gemini、通义千问或本地 Ollama</strong>。内置 35 项运维工具，排障命令实时投屏到悬浮终端，任何修改操作先由你点头再执行。
+            可接入 <strong>Claude、DeepSeek、OpenAI、Gemini、通义千问或本地 Ollama</strong>。选中 Docker 或 systemd 日志，预览脱敏片段后再发送给 AI。35 项运维工具可按主机与策略管控。
           </p>
 
           <!-- 2-Row Opposite-Direction Infinite CSS Marquee -->
@@ -333,7 +333,7 @@ onUnmounted(() => {
           </div>
           <h3>Compose 在线编辑带 Diff 回滚，内置 Web SSH</h3>
           <p>
-            按 Compose 项目归组容器，改配置前先预览 Diff、自动备份并跑语法校验，异常一键回滚；需要进命令行时直接打开浏览器 Web SSH。
+            按 Compose 项目查看容器。全屏看日志、筛选报错，或展开编辑器对比配置 Diff。保存前备份原文件并校验语法，整组操作会提示影响范围。
           </p>
 
           <div class="lp-diff-card">
@@ -457,7 +457,7 @@ onUnmounted(() => {
           </div>
           <h3>单机日常运维，常用工具一屏全搞定</h3>
           <p>
-            点进任意服务器，4 组清晰的折叠导航把日常排障和维护归置妥当，从磁盘、进程到站点管理、防火墙以及按主机绑定宝塔 / 1Panel 都能直接操作。
+            收藏常用主机，按环境分组。用 ⌘K / Ctrl K 搜索容器或 systemd 服务，直接跳到对应主机。手机上可以切换页签、复制 IP，用软键操作 Web SSH。
           </p>
 
           <div class="lp-gov-groups" role="tablist" aria-label="单机运维功能分组">

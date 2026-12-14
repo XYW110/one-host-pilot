@@ -302,7 +302,8 @@ function onEscapeKeyDown(e: KeyboardEvent) {
         data-overlay-layer="true"
         :class="
           cn(
-            'll-animate-dialog-in fixed left-1/2 top-1/2 z-[var(--z-modal)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 focus:outline-none focus-visible:outline-none focus-visible:shadow-none',
+            'll-animate-dialog-in fixed left-1/2 top-1/2 z-[var(--z-modal)] flex max-h-[92dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col focus:outline-none focus-visible:outline-none focus-visible:shadow-none',
+            'max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[&_button]:min-h-[40px]',
             isLooseleaf
               ? 'll-surface-paper rounded-[var(--ll-radius)] text-ink shadow-[var(--ll-shadow-sheet)]'
               : 'overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-[var(--ds-shadow-modal)]',
@@ -363,7 +364,7 @@ function onEscapeKeyDown(e: KeyboardEvent) {
           v-if="$slots.header || title || description"
           :class="
             cn(
-              'relative z-[2] flex items-start justify-between gap-3 border-b border-border px-4 py-3',
+              'relative z-[2] flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3',
               isLooseleaf && toneBarColor && 'pt-4'
             )
           "
@@ -411,6 +412,7 @@ function onEscapeKeyDown(e: KeyboardEvent) {
                 ? 'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink'
                 : 'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border border-transparent text-muted-foreground transition-colors hover:bg-[var(--ds-gray-alpha-100)] hover:text-foreground focus-visible:outline-none focus-visible:shadow-[var(--ds-focus-ring)]'
             "
+            class="max-sm:min-w-[40px]"
             aria-label="关闭对话框"
           >
             <X class="h-3.5 w-3.5" />
@@ -418,7 +420,7 @@ function onEscapeKeyDown(e: KeyboardEvent) {
         </div>
 
         <!-- Body -->
-        <div class="relative z-[2] max-h-[70vh] overflow-y-auto px-4 py-3 text-[13px] leading-relaxed text-ink-2">
+        <div class="relative z-[2] min-h-0 max-h-[70dvh] overflow-y-auto overscroll-contain px-4 py-3 text-[13px] leading-relaxed text-ink-2">
           <slot />
 
           <!-- Optional high-risk keyword confirmation input -->
@@ -462,6 +464,7 @@ function onEscapeKeyDown(e: KeyboardEvent) {
         <!-- Footer -->
         <div
           v-if="$slots.footer || confirmText"
+          class="shrink-0 flex-wrap max-sm:[&>div]:flex-wrap"
           :class="
             isLooseleaf
               ? 'relative z-[2] flex items-center justify-end gap-2 rounded-b-[var(--ll-radius)] border-t border-ink-border-subtle bg-paper-2/75 px-4 py-2.5'

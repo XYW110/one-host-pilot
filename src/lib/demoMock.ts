@@ -1,3 +1,5 @@
+import { version as appVersion } from '../../package.json'
+import { demoDraftReply } from './demoDraftReply'
 import { ALL_REGISTERED_PLUGINS } from '@/plugins/registry'
 import {
   ONE_PANEL_BINDING_CHANGED,
@@ -107,8 +109,12 @@ import {
 const DEMO_ACTOR = 'demo-admin'
 const DEMO_MASTER_PUBKEY =
   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoMasterKeyExampleOnlyNotARealKey0001 ohp-demo-master'
-const DEMO_INITIAL_MASTER_VERSION = '0.4.0'
-const DEMO_LATEST_MASTER_VERSION = '0.5.0'
+// Show the project's actual version by default. Only the explicit upgrade tour
+// starts on an older release; regular visitors shouldn't see a phantom update.
+const DEMO_LATEST_MASTER_VERSION = appVersion
+const DEMO_INITIAL_MASTER_VERSION = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('upgrade') === '1'
+  ? '0.5.0'
+  : appVersion
 const DEMO_EMBEDDED_PROBE_VERSION = '0.3.3'
 
 let demoMasterVersion = DEMO_INITIAL_MASTER_VERSION
@@ -178,12 +184,16 @@ function buildSampleHistory(
   const count = 24
   const endOffset = disconnected ? -1640 : 0
   for (let i = count - 1; i >= 0; i -= 1) {
-    const wave = Math.sin(i * 0.65)
+    // Distinct, reproducible demo histories ending at each card's current reading.
+    const wave = Math.sin(i * (0.4 + baseCpu / 100))
     const drift = Math.cos(i * 0.4)
+    const burst = baseCpu > 50 && i >= 5 && i <= 8 ? 27 : 0
+    const cpu = baseCpu + wave * 8 + Math.sin(i * baseCpu) * 6 + burst
+    const mem = baseMem + Math.sin(i * baseMem / 100) * 3 + burst * 0.65 - i * 0.3
     pts.push({
       at: nowIso(endOffset - i * 30),
-      cpuPct: Number(Math.max(4, Math.min(96, baseCpu + wave * 6.5)).toFixed(1)),
-      memPct: Number(Math.max(15, Math.min(95, baseMem + drift * 2.2)).toFixed(1)),
+      cpuPct: Number(Math.max(4, Math.min(96, cpu)).toFixed(1)),
+      memPct: Number(Math.max(15, Math.min(95, mem)).toFixed(1)),
       netRxMbps: Number(Math.max(0.4, baseRx + wave * 4.1).toFixed(1)),
       netTxMbps: Number(Math.max(0.4, baseTx + drift * 5.3).toFixed(1)),
       isRepeated: disconnected && i < 3,
@@ -2901,7 +2911,7 @@ function createInitialDemoState(): DemoState {
       registrar: 'Cloudflare Registrar',
       autoRenew: true,
       registeredAt: '2024-09-15T00:00:00Z',
-      expiresAt: '2027-09-15T00:00:00Z',
+      expiresAt: nowIso(286 * 86400).slice(0, 10),
       daysUntilExpiry: 286,
       nameservers: ['ns1.demo-dns.example', 'ns2.demo-dns.example'],
       dnssec: true,
@@ -2920,7 +2930,7 @@ function createInitialDemoState(): DemoState {
       registrar: 'Alibaba Cloud',
       autoRenew: false,
       registeredAt: '2023-12-22T00:00:00Z',
-      expiresAt: '2026-12-22T00:00:00Z',
+      expiresAt: nowIso(19 * 86400).slice(0, 10),
       daysUntilExpiry: 19,
       nameservers: ['dns1.demo-cn.example', 'dns2.demo-cn.example'],
       dnssec: false,
@@ -3996,8 +4006,12 @@ export async function handleDemoApiRequest<T>(
       hasUpdate,
       releaseTitle: `One-Host Pilot v${DEMO_LATEST_MASTER_VERSION}`,
       releaseUrl: `https://github.com/zhuandiliba/one-host-pilot/releases/tag/v${DEMO_LATEST_MASTER_VERSION}`,
-      releaseNotes:
-        '- 新增「自动证书（certificates）」插件：支持共享 DNS 凭据池、多 CA ACME DNS-01 自动签发续期、CNAME 验证委派与受管主机文件 / 1Panel / 宝塔多目标安全下发\n- 新增只读脱敏 AI 工具 `list_certificates`（共 35 项工具）与控制面/只读 TLS 观测漂移对照\n- 探针升级至 v0.3.3（只读采集 Nginx 证书/私钥路径字符串，绝不读私钥），安装脚本支持 `--ssh-pubkey` 一键写入主控公钥并增强 SSH 连通诊断',
+      releaseNotes: [
+        '- 主机总览支持趋势卡片和紧凑列表，侧栏可收藏主机、按环境分组。',
+        '- 用 ⌘ K / Ctrl K 跨主机搜索容器、systemd 服务、域名和证书，直接定位目标。',
+        '- Docker 与 systemd 日志可按行选取，先检查脱敏草稿，再决定是否发送给 AI。',
+        '- 手机新增底部导航和 Web SSH 软键。已有 0.3.3 探针无需升级。',
+      ].join('\n'),
       publishedAt: nowIso(-7200),
       checkedAt: nowIso(),
       canSelfUpgrade: true,
@@ -4205,6 +4219,29 @@ export async function handleDemoApiRequest<T>(
   }
 
   // 3. Hosts & Host Sub-Resources
+  if (pathname === '/api/v1/search/runtimes' && method === 'GET') {
+    const items = state.hosts.flatMap(({ id: hostId }) => {
+      const snapshot = state.hostDetails[hostId]
+      const containers = isPluginEnabled('docker') ? snapshot?.dockerContainers ?? [] : []
+      const units = isPluginEnabled('systemd') ? snapshot?.systemdUnits ?? [] : []
+      return [
+        ...containers.map(({ id, name }) => ({ hostId, kind: 'docker', id, name })),
+        ...units.map(({ id, name }) => ({ hostId, kind: 'systemd', id, name })),
+      ]
+    })
+    return makeResponse(200, items, rawUrl, accept)
+  }
+  if (pathname === '/api/v1/monitoring/host-trends' && method === 'GET') {
+    if (!isPluginEnabled('monitoring')) {
+      return makeResponse(403, { error: 'plugin_disabled', pluginId: 'monitoring' }, rawUrl, accept)
+    }
+    const trends = Object.fromEntries(state.hosts.map(({ id }) => [
+      id,
+      (state.hostDetails[id]?.sampleHistory ?? []).slice(-24).map(({ at, cpuPct, memPct, isRepeated }) =>
+        ({ at, cpuPct, memPct, isRepeated })),
+    ]))
+    return makeResponse(200, trends, rawUrl, accept)
+  }
   if (pathname === '/api/v1/hosts' && method === 'GET') {
     return makeResponse(200, state.hosts, rawUrl, accept)
   }
@@ -8416,10 +8453,14 @@ export async function streamDemoClaudeMessage(
     const isCertIntent =
       /证书|cert|tls|ssl|续期|漂移|acme/.test(lower) &&
       !/重启|restart|修复|fix|启动|start|清理/.test(lower)
-    const isWriteIntent = /重启|restart|修复|fix|启动|start|清理|写|billing-worker/.test(lower)
+    const isWriteIntent = /重启|\brestart\b|修复|\bfix\b|启动|\bstart\b|清理|写入/.test(lower) &&
+      !/只读|不要|不执行|不需要|先别|暂不|只分析|禁止/.test(lower)
     const isTokyoIntent = /tokyo|东京|postgres|主库/.test(lower)
+    const draftReply = demoDraftReply(payload.content)
 
-    if (isCertIntent) {
+    if (draftReply) {
+      await emitTextStreamed(draftReply, emit, runSignal)
+    } else if (isCertIntent) {
       if (thinkingEffort !== 'off') {
         emit({
           type: 'thinking_delta',

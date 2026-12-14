@@ -4,8 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   AlertTriangle,
   ArrowUpRight,
-  CheckCircle2,
-  Eye,
+  Clock,
   KeyRound,
   Link2,
   Lock,
@@ -38,8 +37,8 @@ import {
 import { formatTimeShort } from '@/components/host/hostFormat'
 import {
   ACME_CA_META,
-  getAcmeCaBadgeClass,
   getAcmeCaLabel,
+  getAcmeCaShortLabel,
   getBtSiteTypeLabel,
   getCertKeyAlgoLabel,
   getCertStatusMeta,
@@ -48,6 +47,7 @@ import {
   isManagedCertNeedsAttention,
   useCertificatesStore,
 } from '@/stores/certificates'
+import { useClaudeStore } from '@/stores/claude'
 import { useOpsStore } from '@/stores/ops'
 import { usePluginStore } from '@/stores/plugins'
 import type {
@@ -56,6 +56,7 @@ import type {
   BtSiteType,
   CertDeployTargetType,
   ManagedCertificateDTO,
+  ManagedCertificateMutationResponse,
 } from '@/types/domain'
 
 type CertWorkspaceTab = 'managed' | 'acme' | 'dns'
@@ -74,6 +75,7 @@ const router = useRouter()
 const pluginStore = usePluginStore()
 const opsStore = useOpsStore()
 const certStore = useCertificatesStore()
+const claudeStore = useClaudeStore()
 
 const isCertificatesEnabled = computed(() => pluginStore.isEnabled('certificates'))
 const isDomainsEnabled = computed(() => pluginStore.isEnabled('domains'))
@@ -81,6 +83,8 @@ const acmeAccounts = computed(() => certStore.acmeAccounts.value)
 const dnsAccounts = computed(() => opsStore.dnsAccounts.value)
 const managedCertificates = computed(() => certStore.managedCertificates.value)
 const certSummary = computed(() => certStore.certificatesSummary.value)
+const canCreate = computed(() => acmeAccounts.value.length > 0 && dnsAccounts.value.length > 0)
+const loadingAccounts = computed(() => certStore.isLoadingAcmeAccounts.value || opsStore.isLoadingDnsAccounts.value)
 
 function parseTabQuery(raw: unknown): CertWorkspaceTab {
   const val = typeof raw === 'string' ? raw.trim() : Array.isArray(raw) ? String(raw[0] ?? '').trim() : ''
@@ -113,12 +117,18 @@ function setStatusFilter(next: CertStatusFilter) {
     query.filter = next
   }
   if (route.query.filter !== query.filter) {
-    void router.replace({ query })
+    void router.replace({ query, hash: route.hash })
   }
 }
 
 function toggleSummaryFilter(target: CertStatusFilter) {
-  setStatusFilter(statusFilter.value === target ? 'all' : target)
+  const toggleable = target !== 'attention' && target !== 'pending'
+  setStatusFilter(toggleable && statusFilter.value === target ? 'all' : target)
+}
+
+function clearFilters() {
+  searchQuery.value = ''
+  setStatusFilter('all')
 }
 
 const activeTab = ref<CertWorkspaceTab>(parseTabQuery(route.query.tab))
@@ -138,6 +148,8 @@ watch(
 watch(
   () => route.query.filter,
   (raw) => {
+    // Searching from this page should not reset the list behind the sheet.
+    if (raw === undefined && readRouteQueryString(route.query.focus)) return
     statusFilter.value = parseFilterQuery(raw)
   },
 )
@@ -146,7 +158,10 @@ function handleTabChange(next: string | number) {
   const tab = parseTabQuery(String(next))
   activeTab.value = tab
   if (route.query.tab !== tab) {
-    void router.replace({ query: { ...route.query, tab } })
+    const query = { ...route.query }
+    query.tab = tab
+    if (tab !== 'managed') delete query.focus
+    void router.replace({ query, hash: route.hash })
   }
 }
 
@@ -173,12 +188,56 @@ function readRoutePositiveInt(raw: unknown): number | undefined {
   return Number.isSafeInteger(num) && num > 0 ? num : undefined
 }
 
+// A successful issue may immediately remove the row from the active filter.
+const justIssuedId = ref('')
+const justIssued = computed(() =>
+  managedCertificates.value.find((c) => c.id === justIssuedId.value && c.hasCertificate && c.status !== 'failed'),
+)
+
 const selectedCert = computed<ManagedCertificateDTO | null>(() => {
   if (!selectedCertId.value) return null
   return managedCertificates.value.find((c) => c.id === selectedCertId.value) ?? null
 })
 
-// Compute per-cert read-only observation drift count (for badge on certificate list cards)
+// Keep focus in the URL while the sheet is open. Resolve against the unfiltered
+// list; the plugin and its data may become available in either order.
+const focusId = computed(() => activeTab.value === 'managed' ? readRouteQueryString(route.query.focus) : '')
+const focusedCert = computed(() =>
+  focusId.value ? managedCertificates.value.find((c) => c.id === focusId.value) : undefined,
+)
+
+function clearFocus() {
+  if (!focusId.value) return
+  const query = { ...route.query }
+  delete query.focus
+  if (query.filter === undefined && statusFilter.value !== 'all') query.filter = statusFilter.value
+  void router.replace({ query, hash: route.hash })
+}
+
+function handleDetailChange(open: boolean) {
+  detailSheetOpen.value = open
+  if (!open) {
+    activeTargetPrefill.value = null
+    clearFocus()
+  }
+}
+
+watch(
+  [isCertificatesEnabled, focusId, () => focusedCert.value?.id],
+  ([enabled, id], [, previousId]) => {
+    if (id) pendingCertIdFromRoute.value = null
+    if (enabled && focusedCert.value) {
+      formSheetOpen.value = false
+      openDetailCertSheet(focusedCert.value)
+    } else if (id || (previousId && selectedCertId.value === previousId)) {
+      detailSheetOpen.value = false
+      activeTargetPrefill.value = null
+    }
+  },
+  { immediate: true },
+)
+
+// Compute per-cert read-only observation drift count.
 const certDriftCountMap = computed<Record<string, number>>(() => {
   const map: Record<string, number> = {}
   const endpoints = opsStore.hostnameEndpoints.value
@@ -291,6 +350,7 @@ function openCreateCertSheet(prefill: ManagedCertificateFormPrefill | null = nul
 }
 
 function openEditCertSheet(cert: ManagedCertificateDTO) {
+  if (focusId.value && !focusedCert.value) clearFocus()
   editingCert.value = cert
   formPrefill.value = null
   formSheetOpen.value = true
@@ -300,25 +360,25 @@ function openDetailCertSheet(
   cert: ManagedCertificateDTO,
   targetPrefill: CertificateDeployTargetPrefill | null = null,
 ) {
+  if (focusId.value && focusId.value !== cert.id) clearFocus()
+  if (justIssuedId.value === cert.id) justIssuedId.value = ''
   selectedCertId.value = cert.id
   activeTargetPrefill.value = targetPrefill
   detailSheetOpen.value = true
 }
 
 function handleCertSaved(saved: ManagedCertificateDTO) {
-  selectedCertId.value = saved.id
   formPrefill.value = null
-  if (pendingBindTarget.value) {
-    activeTargetPrefill.value = pendingBindTarget.value
-    detailSheetOpen.value = true
+  // Continue with issuance or target setup without issuing or deploying on save.
+  if (formSheetOpen.value && managedCertificates.value.some((c) => c.id === saved.id)) {
+    openDetailCertSheet(saved, pendingBindTarget.value)
   }
 }
 
 function handleCertDeleted(certId: string) {
   if (selectedCertId.value === certId) {
     selectedCertId.value = null
-    detailSheetOpen.value = false
-    activeTargetPrefill.value = null
+    handleDetailChange(false)
   }
 }
 
@@ -332,9 +392,11 @@ function dismissPendingBindTarget() {
   activeTargetPrefill.value = null
 }
 
-function openCreateCertForBindTarget() {
+function startCreateCertificate() {
+  clearFocus()
+  handleTabChange('managed')
   const bind = pendingBindTarget.value
-  if (!bind) return
+  if (!bind) return openCreateCertSheet()
   const domain = (bind.sourceDomain ?? '').trim().toLowerCase()
   const matchedDom = domain
     ? opsStore.registeredDomains.value.find(
@@ -506,8 +568,36 @@ function consumeCrossPageRouteIntent() {
   }
 }
 
+function diagnoseIssue(cert: ManagedCertificateDTO) {
+  if (!isCertificatesEnabled.value || cert.status !== 'failed' || opsStore.pendingAction.value) return
+  // Only use generated identifiers, known CA labels, numbers and flags. Never
+  // interpolate names, account data, error output, logs or the incoming URL.
+  const id = /^cert-(?:[a-f0-9]{16}|demo-[a-z0-9-]{1,64})$/.test(cert.id) ? cert.id : ''
+  const ca = CA_PROVIDER_LIST.find((provider) => provider === cert.acmeCaProvider)
+  const scope = {
+    type: 'global' as const,
+    label: '自动证书',
+    sublabel: '签发失败排查',
+    routePath: `/certificates?tab=managed${id ? `&focus=${id}` : ''}`,
+  }
+  const prompt = [
+    `请帮我排查托管证书${id ? `（ID：${id}）` : ''}的${cert.hasCertificate ? '续期或重签' : '首次签发'}失败。`,
+    `CA：${ca ? ACME_CA_META[ca].shortLabel : '未知'}；DNS-01：${hasCnameDelegation(cert) ? '含 CNAME 委派' : '直连'}；${cert.domains.length} 个域名${cert.domains.some((d) => d.startsWith('*.')) ? '（含通配符）' : ''}。`,
+    `连续失败 ${Number(cert.consecutiveFailures)} 次；${cert.autoRenew ? '已启用自动续期' : '手动续期'}${cert.daysLeft === null ? '' : `；当前证书剩余 ${Number(cert.daysLeft)} 天`}。`,
+    '仅依据以上信息，按优先级给出 DNS 授权、TXT 传播、CA 限额与安全重试的只读检查步骤。不要调用工具、执行变更或索取凭据、私钥和原始日志。',
+  ].join('\n')
+  void claudeStore.openDraftWithScope(scope, prompt)
+}
+
+function isIssuing(cert: ManagedCertificateDTO) {
+  return cert.status === 'issuing' || certStore.isIssuingCert(cert.id)
+}
+
 async function handleQuickIssue(cert: ManagedCertificateDTO) {
-  if (certStore.isIssuingCert(cert.id)) return
+  if (isIssuing(cert)) return
+  const onIssued = (result: ManagedCertificateMutationResponse) => {
+    if (result.ok) justIssuedId.value = cert.id
+  }
   const sanSet = new Set(cert.certSans.map((s) => s.toLowerCase()))
   const domainsCovered =
     cert.hasCertificate &&
@@ -519,11 +609,11 @@ async function handleQuickIssue(cert: ManagedCertificateDTO) {
     cert.daysLeft !== null &&
     cert.daysLeft > cert.renewBeforeDays
   ) {
-    certStore.requestForceReissueCertificate(cert)
+    certStore.requestForceReissueCertificate(cert, onIssued)
     return
   }
   try {
-    await certStore.issueCertificate(cert)
+    onIssued(await certStore.issueCertificate(cert))
   } catch {
     // feedback handled by store
   }
@@ -793,7 +883,7 @@ watch(managedCertificates, (certs) => {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-[1440px] flex-col gap-3">
+  <div class="cert-workspace mx-auto flex w-full min-w-0 max-w-[1440px] flex-col gap-3 text-[13px]">
     <!-- 插件停用状态 -->
     <template v-if="!isCertificatesEnabled">
       <header class="flex items-center gap-2 border-b border-border pb-3">
@@ -811,7 +901,7 @@ watch(managedCertificates, (certs) => {
               </div>
               <div class="min-w-0">
                 <h2 class="text-sm font-semibold text-ink">自动证书已停用</h2>
-                <p class="mt-1 text-xs text-ink-muted">
+                <p class="mt-1 text-[13px] text-ink-muted">
                   停用后顶层入口隐藏、全部证书接口拒绝访问且后台自动续期暂停；已保存的托管证书、ACME 账户、共享 DNS 账号与目标主机证书文件全部保留。
                 </p>
               </div>
@@ -829,110 +919,42 @@ watch(managedCertificates, (certs) => {
 
     <!-- 正常工作区 -->
     <template v-else>
-      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <ShieldCheck class="h-4 w-4 text-foreground" />
-          <h1 class="font-hand text-[18px] font-semibold tracking-tight text-ink">自动证书</h1>
-          <span class="font-mono-num text-xs text-ink-muted">
-            {{ certSummary.total }} 张托管证书 · {{ acmeAccounts.length }} 个 ACME 账户 · {{ dnsAccounts.length }} 个共享 DNS 账号
-          </span>
-          <Badge v-if="!isDomainsEnabled" variant="outline" size="xs">
-            独立模式（域名资产已停用）
-          </Badge>
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <ShieldCheck :size="18" class="text-ink-muted" />
+          <h1 class="font-hand text-[19px] font-semibold tracking-tight text-ink">自动证书</h1>
+          <Badge v-if="!isDomainsEnabled" variant="outline" title="域名资产已停用">独立模式</Badge>
         </div>
-
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex items-center gap-2">
           <Button
-            size="xs"
-            variant="default"
-            :disabled="acmeAccounts.length === 0 || dnsAccounts.length === 0"
-            @click="handleTabChange('managed'); openCreateCertSheet()"
-          >
-            <Plus class="h-3 w-3" />
-            <span>新建托管证书</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
+            class="control w-[36px] px-0"
             :disabled="refreshingAll"
+            title="刷新证书与账号"
+            aria-label="刷新证书与账号"
             @click="refreshWorkspace"
           >
-            <RefreshCw class="h-3 w-3" :class="refreshingAll ? 'animate-spin' : ''" />
-            <span>刷新</span>
+            <RefreshCw :size="15" :class="{ 'animate-spin': refreshingAll }" />
+          </Button>
+          <Button variant="default" class="control" :disabled="!canCreate" @click="startCreateCertificate">
+            <Plus :size="16" />
+            {{ pendingBindTarget ? '按站点新建证书' : '新建托管证书' }}
           </Button>
         </div>
       </header>
 
-      <!-- 首次使用快捷体验：填邮箱一键创建默认 Let's Encrypt 账户 -->
-      <InkCard
-        v-if="!certStore.isLoadingAcmeAccounts.value && acmeAccounts.length === 0"
-        seed="cert-quick-le-onboarding"
-        density="crisp"
-        padding="md"
-        status="ok"
-      >
-        <form
-          class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
-          @submit.prevent="handleQuickCreateLetsEncrypt"
-        >
-          <div class="flex min-w-0 items-start gap-2.5">
-            <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--ds-green-400)] bg-[var(--ds-green-100)] text-[var(--ds-green-900)]">
-              <Sparkles class="h-4 w-4" />
-            </div>
-            <div class="min-w-0 space-y-0.5">
-              <h2 class="text-[13.5px] font-semibold text-ink">
-                首次使用：填写邮箱一键创建默认 Let's Encrypt 账户
-              </h2>
-              <p class="text-xs text-ink-muted">
-                控制面将自动在服务端生成 ECDSA P-256 账户私钥并以 OHP_SECRET_KEY 加密存储，接口绝不回显私钥明文。
-              </p>
-              <p v-if="quickError" class="text-[11px] text-status-danger">{{ quickError }}</p>
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2 lg:shrink-0">
-            <Input
-              v-model="quickEmail"
-              type="email"
-              size="sm"
-              class="w-60"
-              placeholder="输入通知邮箱，如 ops@example.com"
-            />
-            <Button type="submit" size="xs" variant="default" :disabled="quickSaving">
-              <RefreshCw v-if="quickSaving" class="h-3 w-3 animate-spin" />
-              <Sparkles v-else class="h-3 w-3" />
-              <span>{{ quickSaving ? '创建中…' : "一键创建 Let's Encrypt" }}</span>
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              @click="handleTabChange('acme'); openCreateAcmeForm('zerossl')"
-            >
-              <span>配置其他 CA</span>
-            </Button>
-          </div>
-        </form>
-      </InkCard>
-
       <!-- 主工作区页签 -->
       <Tabs :model-value="activeTab" @update:model-value="handleTabChange">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <TabsList>
-            <TabsTrigger value="managed">
-              <span>托管证书</span>
-              <Badge variant="secondary" size="xs" mono class="ml-1.5">{{ certSummary.total }}</Badge>
-            </TabsTrigger>
-            <TabsTrigger value="acme">
-              <span>ACME 账户</span>
-              <Badge variant="secondary" size="xs" mono class="ml-1.5">{{ acmeAccounts.length }}</Badge>
-            </TabsTrigger>
-            <TabsTrigger value="dns">
-              <span>共享 DNS 账号</span>
-              <Badge variant="secondary" size="xs" mono class="ml-1.5">{{ dnsAccounts.length }}</Badge>
-            </TabsTrigger>
-          </TabsList>
-        </div>
+        <TabsList class="cert-tabs max-w-full overflow-x-auto">
+          <TabsTrigger value="managed">
+            托管证书 <span class="tab-count">{{ certSummary.total }}</span>
+          </TabsTrigger>
+          <TabsTrigger value="acme">
+            ACME 账户 <span class="tab-count">{{ acmeAccounts.length }}</span>
+          </TabsTrigger>
+          <TabsTrigger value="dns">
+            共享 DNS 账号 <span class="tab-count">{{ dnsAccounts.length }}</span>
+          </TabsTrigger>
+        </TabsList>
 
         <!-- ==================== Tab 1: 托管证书生命周期 ==================== -->
         <TabsContent value="managed" class="mt-3 space-y-3">
@@ -944,7 +966,7 @@ watch(managedCertificates, (certs) => {
             padding="sm"
             status="ok"
           >
-            <div class="space-y-2.5 text-xs">
+            <div class="space-y-2.5 text-[13px]">
               <div class="flex flex-wrap items-start justify-between gap-2">
                 <div class="min-w-0 space-y-1">
                   <div class="flex flex-wrap items-center gap-1.5">
@@ -957,7 +979,7 @@ watch(managedCertificates, (certs) => {
                       {{ pendingBindTarget.hostName || pendingBindTarget.hostId }}
                     </Badge>
                   </div>
-                  <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-2">
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-2">
                     <span v-if="pendingBindTarget.sourceDomain" class="font-mono-num">
                       站点域名：<strong class="text-ink">{{ pendingBindTarget.sourceDomain }}</strong>
                     </span>
@@ -986,15 +1008,6 @@ watch(managedCertificates, (certs) => {
                 </div>
 
                 <div class="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    :disabled="acmeAccounts.length === 0 || dnsAccounts.length === 0"
-                    @click="openCreateCertForBindTarget"
-                  >
-                    <Plus class="h-3 w-3" />
-                    <span>先新建托管证书</span>
-                  </Button>
                   <button
                     type="button"
                     class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-ink-muted hover:bg-muted hover:text-ink"
@@ -1007,433 +1020,285 @@ watch(managedCertificates, (certs) => {
               </div>
 
               <div v-if="bindCandidateCerts.length > 0" class="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
-                <span class="text-[11px] text-ink-muted">选择要绑定的托管证书：</span>
+                <span class="text-[13px] text-ink-muted">选择要绑定的托管证书：</span>
                 <Button
                   v-for="item in bindCandidateCerts.slice(0, 6)"
                   :key="`bind-cand-${item.cert.id}`"
                   size="xs"
                   :variant="item.domainMatched ? 'default' : 'outline'"
-                  class="h-6 px-2 text-[11px]"
+                  class="min-w-0 max-w-full px-2"
                   @click="openDetailCertSheet(item.cert, pendingBindTarget)"
                 >
                   <ShieldCheck class="h-3 w-3" />
-                  <span>{{ item.cert.name }}</span>
+                  <span class="truncate">{{ item.cert.name }}</span>
                   <span v-if="item.domainMatched" class="opacity-85">· 域名匹配</span>
                 </Button>
               </div>
-              <p v-else class="border-t border-border/70 pt-2 text-[11px] text-ink-muted">
-                当前尚无托管证书，请点击右侧「先新建托管证书」，保存后将自动打开预填充的部署目标表单。
+              <p v-else class="border-t border-border/70 pt-2 text-[13px] text-ink-muted">
+                使用上方「按站点新建证书」，保存后可继续配置这个部署目标。
               </p>
             </div>
           </InkCard>
 
-          <!-- 汇总告警指标带（点击可按告警维度快速筛选） -->
-          <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-            <button
-              type="button"
-              class="cursor-pointer rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-border/90 hover:bg-muted/20"
-              :class="statusFilter === 'issued' ? 'border-[var(--ll-marker-border)] ring-1 ring-[var(--ll-marker-border)]' : 'border-border'"
-              @click="toggleSummaryFilter('issued')"
-            >
-              <div class="text-[11px] text-ink-muted">已签发有效</div>
-              <div class="font-mono-num mt-0.5 text-lg font-semibold text-ink">{{ certSummary.issued }}</div>
-            </button>
-            <button
-              type="button"
-              class="cursor-pointer rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-border/90 hover:bg-muted/20"
-              :class="statusFilter === 'expiring' ? 'border-[var(--ll-warn-border)] ring-1 ring-[var(--ll-warn-border)]' : 'border-border'"
-              @click="toggleSummaryFilter('expiring')"
-            >
-              <div class="text-[11px] text-ink-muted">即将到期 / 待续期</div>
-              <div
-                class="font-mono-num mt-0.5 text-lg font-semibold"
-                :class="certSummary.expiringSoon > 0 ? 'text-status-warn' : 'text-ink'"
-              >
-                {{ certSummary.expiringSoon }}
-              </div>
-            </button>
-            <button
-              type="button"
-              class="cursor-pointer rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-border/90 hover:bg-muted/20"
-              :class="statusFilter === 'issue_failed' ? 'border-[var(--ll-danger-border)] ring-1 ring-[var(--ll-danger-border)]' : 'border-border'"
-              @click="toggleSummaryFilter('issue_failed')"
-            >
-              <div class="text-[11px] text-ink-muted">签发 / 续期失败</div>
-              <div
-                class="font-mono-num mt-0.5 text-lg font-semibold"
-                :class="certSummary.issueFailed > 0 ? 'text-status-danger' : 'text-ink'"
-              >
-                {{ certSummary.issueFailed }}
-              </div>
-            </button>
-            <button
-              type="button"
-              class="cursor-pointer rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-border/90 hover:bg-muted/20"
-              :class="statusFilter === 'pending_catchup' ? 'border-[var(--ll-warn-border)] ring-1 ring-[var(--ll-warn-border)]' : 'border-border'"
-              @click="toggleSummaryFilter('pending_catchup')"
-            >
-              <div class="text-[11px] text-ink-muted">待补发目标</div>
-              <div
-                class="font-mono-num mt-0.5 text-lg font-semibold"
-                :class="certSummary.pendingCatchup > 0 ? 'text-status-warn' : 'text-ink'"
-              >
-                {{ certSummary.pendingCatchup }}
-              </div>
-            </button>
-            <button
-              type="button"
-              class="cursor-pointer rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-border/90 hover:bg-muted/20"
-              :class="statusFilter === 'deploy_failed' ? 'border-[var(--ll-danger-border)] ring-1 ring-[var(--ll-danger-border)]' : 'border-border'"
-              @click="toggleSummaryFilter('deploy_failed')"
-            >
-              <div class="text-[11px] text-ink-muted">下发失败目标</div>
-              <div
-                class="font-mono-num mt-0.5 text-lg font-semibold"
-                :class="certSummary.deployFailed > 0 ? 'text-status-danger' : 'text-ink'"
-              >
-                {{ certSummary.deployFailed }}
-              </div>
-            </button>
+          <div
+            v-if="!loadingAccounts && !canCreate"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2"
+          >
+            <p class="flex items-center gap-2 text-ink-2">
+              <KeyRound :size="15" class="shrink-0 text-ink-muted" />
+              新建前需配置 ACME 账户用于签发，并接入共享 DNS 账号用于域名验证。
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <Button v-if="!acmeAccounts.length" @click="handleTabChange('acme')">配置 ACME 账户</Button>
+              <Button v-if="!dnsAccounts.length" @click="handleTabChange('dns')">接入 DNS 账号</Button>
+            </div>
           </div>
 
-          <!-- 前置依赖提示（缺 ACME 或 DNS 账号时） -->
-          <InkCard
-            v-if="acmeAccounts.length === 0 || dnsAccounts.length === 0"
-            seed="cert-prereq-banner"
-            density="crisp"
-            padding="sm"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div class="flex items-center gap-2 text-ink-2">
-                <CheckCircle2
-                  class="h-4 w-4 shrink-0"
-                  :class="acmeAccounts.length > 0 && dnsAccounts.length > 0 ? 'text-status-ok' : 'text-status-warn'"
-                />
-                <span>
-                  申请托管证书前需要至少 1 个 ACME 账户与 1 个共享 DNS 账号。
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="cert-search relative">
+              <Search :size="15" class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-muted" />
+              <Input
+                v-model="searchQuery"
+                type="search"
+                class="control pl-[34px]"
+                placeholder="搜索证书、域名或账号"
+                aria-label="搜索证书、域名或账号"
+              />
+            </div>
+            <div role="group" aria-label="证书状态与告警筛选" class="cert-filters flex flex-wrap gap-1">
+              <button
+                v-for="tab in certFilterTabs"
+                :key="tab.key"
+                type="button"
+                :aria-pressed="statusFilter === tab.key"
+                :data-tone="tab.tone"
+                class="inline-flex items-center justify-center gap-1 rounded-md border px-2 font-medium"
+                @click="toggleSummaryFilter(tab.key)"
+              >
+                <Clock v-if="tab.key === 'expiring' && tab.count" :size="14" />
+                <AlertTriangle v-else-if="tab.tone !== 'neutral'" :size="14" />
+                {{ tab.label }}
+                <span v-if="tab.count || tab.key === 'all'" class="tabular-nums">
+                  {{ tab.count }}{{ tab.key === 'pending_catchup' || tab.key === 'deploy_failed' ? ' 目标' : '' }}
                 </span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <Button v-if="acmeAccounts.length === 0" size="xs" variant="outline" @click="handleTabChange('acme')">
-                  去配置 ACME 账户
-                </Button>
-                <Button v-if="dnsAccounts.length === 0" size="xs" variant="outline" @click="handleTabChange('dns')">
-                  去接入共享 DNS 账号
-                </Button>
-              </div>
+              </button>
             </div>
-          </InkCard>
-
-          <!-- 搜索与筛选工具栏 -->
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="relative w-64 max-w-full">
-                <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
-                <Input
-                  v-model="searchQuery"
-                  size="sm"
-                  class="pl-8"
-                  placeholder="搜索证书名称、域名或账号…"
-                />
-              </div>
-              <div
-                role="group"
-                aria-label="证书状态与告警筛选"
-                class="inline-flex flex-wrap rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-0.5 text-[11px]"
-              >
-                <button
-                  v-for="tab in certFilterTabs"
-                  :key="tab.key"
-                  type="button"
-                  class="inline-flex cursor-pointer items-center gap-1 rounded-[4px] px-2 py-1 font-medium transition-all"
-                  :class="
-                    statusFilter === tab.key
-                      ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]'
-                      : 'text-ink-muted hover:text-ink'
-                  "
-                  @click="setStatusFilter(tab.key)"
-                >
-                  <span>{{ tab.label }}</span>
-                  <span
-                    v-if="tab.count > 0 || tab.key === 'all'"
-                    class="font-mono-num text-[10px]"
-                    :class="
-                      tab.tone === 'danger'
-                        ? 'font-semibold text-status-danger'
-                        : tab.tone === 'warn'
-                          ? 'font-semibold text-status-warn'
-                          : 'text-ink-faint'
-                    "
-                  >
-                    {{ tab.count }}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <Button
-              size="xs"
-              variant="default"
-              :disabled="acmeAccounts.length === 0 || dnsAccounts.length === 0"
-              @click="openCreateCertSheet()"
-            >
-              <Plus class="h-3 w-3" />
-              <span>新建托管证书</span>
-            </Button>
+          </div>
+          <div v-if="searchQuery.trim() || statusFilter !== 'all'" class="flex flex-wrap items-center gap-2 text-ink-muted">
+            <span role="status">显示 {{ filteredCertificates.length }} / {{ managedCertificates.length }} 张证书</span>
+            <Button variant="ghost" @click="clearFilters"><X :size="14" />清空筛选</Button>
           </div>
 
+          <div v-if="justIssued" role="status" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
+            <ShieldCheck :size="16" class="text-status-ok" />
+            <p class="min-w-0 flex-[1_1_220px] text-ink-2">
+              「{{ justIssued.name }}」签发成功。{{ justIssued.targetSummary.enabled ? '手动签发不自动下发，请确认部署目标。' : '可在详情中添加部署目标或导出证书。' }}
+            </p>
+            <Button @click="openDetailCertSheet(justIssued)">查看详情 / 下发</Button>
+            <Button variant="ghost" aria-label="关闭签发提示" @click="justIssuedId = ''"><X :size="15" /></Button>
+          </div>
+
+          <div v-if="certStore.certificatesLoadError.value" role="alert" class="flex items-center gap-2 rounded-md bg-status-danger-bg px-3 py-2 text-status-danger">
+            <AlertTriangle :size="16" class="shrink-0" />
+            {{ certStore.certificatesLoadError.value }}
+          </div>
           <div
-            v-if="certStore.certificatesLoadError.value"
-            class="flex items-start gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+            v-else-if="focusId && !focusedCert && !certStore.isLoadingCertificates.value && !refreshingAll"
+            class="flex items-center justify-between gap-2 rounded-md bg-status-warn-bg px-3 py-2 text-status-warn"
+            role="status"
           >
-            <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{{ certStore.certificatesLoadError.value }}</span>
+            未找到指定的托管证书，请刷新列表或检查链接。
+            <Button variant="ghost" aria-label="关闭证书定位提示" @click="clearFocus"><X :size="16" /></Button>
           </div>
 
-          <div
-            v-if="certStore.isLoadingCertificates.value && managedCertificates.length === 0"
-            class="flex items-center gap-2 py-8 text-xs text-ink-muted"
-          >
-            <RefreshCw class="h-3.5 w-3.5 animate-spin" />
-            <span>正在加载托管证书…</span>
+          <div v-if="certStore.isLoadingCertificates.value && !managedCertificates.length" role="status" class="flex items-center gap-2 py-8 text-ink-muted">
+            <RefreshCw :size="15" class="animate-spin" /> 正在加载托管证书…
           </div>
-
           <InkCard
-            v-else-if="filteredCertificates.length === 0"
+            v-else-if="!filteredCertificates.length && !certStore.certificatesLoadError.value"
             seed="certificates-empty"
             density="crisp"
             padding="md"
           >
-            <div class="flex flex-col items-center justify-center gap-2 py-6 text-center text-xs">
-              <ShieldCheck class="h-6 w-6 text-ink-faint" />
-              <div class="font-medium text-ink">
-                {{ managedCertificates.length === 0 ? '还没有托管证书' : '没有符合当前筛选条件的托管证书' }}
-              </div>
-              <p class="max-w-md text-ink-muted">
-                创建托管证书后，控制面将通过多 CA DNS-01（支持直连与显式 CNAME 验证委派）完成自动签发、执行留痕与审计化 PEM 导出，且绝不覆盖探针或主机名入口的只读 TLS 观测。
+            <div class="flex flex-col items-center gap-2 py-6 text-center">
+              <ShieldCheck :size="24" class="text-ink-muted" />
+              <p class="text-[14px] font-medium text-ink">
+                {{ !managedCertificates.length ? '还没有托管证书' : '没有符合当前筛选条件的托管证书' }}
               </p>
-              <Button
-                v-if="managedCertificates.length === 0 && acmeAccounts.length > 0 && dnsAccounts.length > 0"
-                size="xs"
-                variant="default"
-                class="mt-1"
-                @click="openCreateCertSheet()"
-              >
-                <Plus class="h-3 w-3" />
-                <span>新建第一张托管证书</span>
-              </Button>
+              <p v-if="!managedCertificates.length" class="max-w-md text-ink-muted">
+                {{ canCreate ? '从上方新建证书，填写域名并选择 DNS 验证方式。' : '请先完成上方的账号配置。' }}
+                签发后可按需下发到主机文件、1Panel 或宝塔站点。
+              </p>
             </div>
           </InkCard>
 
-          <!-- 托管证书列表 -->
-          <div v-else class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <InkCard
-              v-for="cert in filteredCertificates"
-              :key="cert.id"
-              :seed="`managed-cert:${cert.id}`"
-              density="crisp"
-              padding="sm"
-              :selected="selectedCertId === cert.id && detailSheetOpen"
-            >
-              <div class="flex h-full flex-col gap-2.5 text-xs">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0 flex-1 space-y-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        class="min-w-0 cursor-pointer truncate text-left text-[13.5px] font-semibold text-ink hover:underline"
-                        :title="cert.name"
-                        @click="openDetailCertSheet(cert)"
-                      >
-                        {{ cert.name }}
-                      </button>
-                      <span
-                        class="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none"
-                        :class="getAcmeCaBadgeClass(cert.acmeCaProvider)"
-                      >
-                        {{ getAcmeCaLabel(cert.acmeCaProvider) }}
-                      </span>
-                      <Badge v-if="hasCnameDelegation(cert)" variant="default" size="xs">
-                        <Link2 class="mr-0.5 h-2.5 w-2.5" />
-                        CNAME 委派
-                      </Badge>
-                      <Badge v-if="certDriftCountMap[cert.id]" variant="warn" size="xs">
-                        <AlertTriangle class="mr-0.5 h-2.5 w-2.5" />
-                        观测漂移 {{ certDriftCountMap[cert.id] }}
-                      </Badge>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-1">
-                      <Badge
-                        v-for="dom in cert.domains.slice(0, 4)"
-                        :key="dom"
-                        :variant="dom.startsWith('*.') ? 'outline' : 'secondary'"
-                        size="xs"
-                        mono
-                      >
-                        {{ dom }}
-                      </Badge>
-                      <span v-if="cert.domains.length > 4" class="text-[10.5px] text-ink-muted">
-                        +{{ cert.domains.length - 4 }} 个域名
-                      </span>
-                    </div>
-                  </div>
-
-                  <Badge :variant="getCertStatusMeta(cert.status).variant" size="xs" class="shrink-0">
-                    {{ getCertStatusMeta(cert.status).label }}
-                  </Badge>
-                </div>
-
-                <div class="grid grid-cols-2 gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-[11px]">
-                  <div>
-                    <div class="text-ink-muted">到期倒计时</div>
-                    <div
-                      class="font-mono-num mt-0.5 flex flex-wrap items-center gap-1 font-medium"
-                      :class="
-                        cert.daysLeft === null
-                          ? 'text-ink-muted'
-                          : cert.daysLeft < 0
-                            ? 'text-status-danger'
-                            : cert.daysLeft <= cert.renewBeforeDays
-                              ? 'text-status-warn'
-                              : 'text-ink'
-                      "
-                    >
-                      <span>{{
-                        cert.daysLeft === null
-                          ? '尚未签发'
-                          : cert.daysLeft < 0
-                            ? `已过期 ${Math.abs(cert.daysLeft)} 天`
-                            : `剩余 ${cert.daysLeft} 天`
-                      }}</span>
-                      <Badge :variant="cert.autoRenew ? 'outline' : 'secondary'" size="xs">
-                        {{ cert.autoRenew ? `自动续期 · 提前 ${cert.renewBeforeDays} 天` : '手动续期' }}
-                      </Badge>
-                    </div>
-                  </div>
-                  <div>
-                    <div class="text-ink-muted">算法 / 部署目标</div>
-                    <div class="font-mono-num mt-0.5 flex flex-wrap items-center gap-1 text-ink">
-                      <span>
-                        {{ getCertKeyAlgoLabel(cert.keyAlgorithm) }} ·
-                        {{ cert.targetSummary.total > 0 ? `${cert.targetSummary.synced}/${cert.targetSummary.total} 目标` : '仅托管' }}
-                      </span>
-                      <Badge v-if="cert.targetSummary.pendingCatchup > 0" variant="warn" size="xs" mono>
-                        待补发 {{ cert.targetSummary.pendingCatchup }}
-                      </Badge>
-                      <Badge v-if="cert.targetSummary.failed > 0" variant="danger" size="xs" mono>
-                        下发失败 {{ cert.targetSummary.failed }}
-                      </Badge>
-                    </div>
-                  </div>
-                  <div v-if="cert.lastError" class="col-span-2 space-y-0.5 text-status-danger">
-                    <div class="truncate" :title="cert.lastError">
-                      最近异常：{{ cert.lastError }}
-                    </div>
-                    <div
-                      v-if="cert.consecutiveFailures > 0 || cert.nextRetryAt"
-                      class="font-mono-num text-[10.5px] text-status-warn"
-                    >
-                      连续失败 {{ cert.consecutiveFailures }} 次
-                      <template v-if="cert.nextRetryAt">
-                        · 下次退避重试 {{ formatTimeShort(cert.nextRetryAt) }}
-                      </template>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
-                  <span class="font-mono-num text-[10.5px] text-ink-faint">
-                    {{
-                      cert.lastIssuedAt
-                        ? `签发于 ${formatTimeShort(cert.lastIssuedAt)}`
-                        : `创建于 ${formatTimeShort(cert.createdAt)}`
-                    }}
+          <InkCard v-else-if="filteredCertificates.length" seed="managed-certificates" padding="none" density="crisp">
+            <div class="cert-grid cert-head rounded-t-lg bg-muted/40 text-ink-muted" aria-hidden="true">
+              <span>证书 / 覆盖域名</span>
+              <span>签发机构 / 算法</span>
+              <span>签发状态 / 有效期</span>
+              <span>部署目标</span>
+              <span class="text-right">操作</span>
+            </div>
+            <ul aria-label="托管证书列表" class="divide-y divide-border">
+              <li
+                v-for="cert in filteredCertificates"
+                :key="cert.id"
+                :data-focus-id="cert.id"
+                class="cert-grid cert-row text-ink"
+                :class="{ 'bg-muted/50': selectedCertId === cert.id && detailSheetOpen }"
+              >
+                <button
+                  type="button"
+                  class="cert-name min-w-0 cursor-pointer text-left"
+                  :title="`${cert.name} · ${cert.domains.join('、')}`"
+                  @click="openDetailCertSheet(cert)"
+                >
+                  <span class="block truncate text-[14px] font-semibold hover:underline">{{ cert.name }}</span>
+                  <span class="flex items-center gap-1 text-ink-muted">
+                    <span class="truncate">{{ cert.domains.slice(0, 2).join('、') }}</span>
+                    <span v-if="cert.domains.length > 2" class="shrink-0">+{{ cert.domains.length - 2 }}</span>
                   </span>
-
-                  <div class="flex flex-wrap items-center gap-1">
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px]"
-                      :disabled="certStore.isIssuingCert(cert.id)"
-                      @click="handleQuickIssue(cert)"
+                </button>
+                <div class="cert-ca">
+                  <span :title="cert.acmeAccountName">{{ getAcmeCaShortLabel(cert.acmeCaProvider) }}</span>
+                  <span class="text-ink-muted">{{ getCertKeyAlgoLabel(cert.keyAlgorithm) }}</span>
+                  <span v-if="hasCnameDelegation(cert)" class="inline-flex items-center gap-1 text-ink-2"><Link2 :size="13" />CNAME 委派</span>
+                </div>
+                <div class="space-y-0.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <Badge :variant="getCertStatusMeta(cert.status).variant" class="text-[13px]">
+                      {{ getCertStatusMeta(cert.status).label }}
+                    </Badge>
+                    <span
+                      v-if="cert.daysLeft !== null"
+                      class="tabular-nums"
+                      :title="`到期时间：${formatTimeShort(cert.certNotAfter)}`"
+                      :class="cert.daysLeft < 0 ? 'font-medium text-status-danger' : isManagedCertExpiringSoon(cert) ? 'font-medium text-status-warn' : ''"
                     >
-                      <RefreshCw v-if="certStore.isIssuingCert(cert.id)" class="h-3 w-3 animate-spin" />
-                      <RotateCcw v-else-if="cert.hasCertificate && cert.status === 'issued'" class="h-3 w-3" />
-                      <Play v-else class="h-3 w-3" />
-                      <span>
-                        {{
-                          certStore.isIssuingCert(cert.id)
-                            ? '签发中…'
-                            : cert.hasCertificate && cert.status === 'issued'
-                              ? '重签'
-                              : '签发'
-                        }}
-                      </span>
-                    </Button>
-
-                    <Button
-                      v-if="pendingBindTarget"
-                      size="xs"
-                      variant="default"
-                      class="h-6 gap-1 px-2 text-[11px]"
-                      @click="openDetailCertSheet(cert, pendingBindTarget)"
-                    >
-                      <Link2 class="h-3 w-3" />
-                      <span>绑定到此证书</span>
-                    </Button>
-
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px]"
-                      @click="openDetailCertSheet(cert)"
-                    >
-                      <Eye class="h-3 w-3" />
-                      <span>详情 / 目标</span>
-                    </Button>
-
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px]"
-                      @click="openEditCertSheet(cert)"
-                    >
-                      <Pencil class="h-3 w-3" />
-                      <span>编辑</span>
-                    </Button>
-
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px] text-ink-muted hover:bg-status-danger-bg hover:text-status-danger"
-                      @click="certStore.requestDeleteCertificate(cert, () => handleCertDeleted(cert.id))"
-                    >
-                      <Trash2 class="h-3 w-3" />
-                      <span>删除</span>
-                    </Button>
+                      {{ cert.daysLeft < 0 ? `已过期 ${-cert.daysLeft} 天` : cert.daysLeft === 0 ? '不足 1 天' : `剩余 ${cert.daysLeft} 天` }}
+                    </span>
+                  </div>
+                  <p class="text-ink-muted">{{ cert.autoRenew ? `提前 ${cert.renewBeforeDays} 天自动续期` : '手动续期' }}</p>
+                  <p v-if="cert.status === 'failed' && cert.nextRetryAt && cert.autoRenew" class="text-[12px] text-status-warn">
+                    {{ formatTimeShort(cert.nextRetryAt) }} 后可重试
+                  </p>
+                </div>
+                <div class="space-y-0.5 tabular-nums">
+                  <p v-if="!cert.targetSummary.total" class="text-ink-muted">仅托管</p>
+                  <p v-else-if="!cert.targetSummary.enabled" class="text-ink-muted">目标均已停用</p>
+                  <p v-else>已同步 {{ cert.targetSummary.synced }} / {{ cert.targetSummary.enabled }}</p>
+                  <div class="flex flex-wrap gap-x-2 font-medium">
+                    <span v-if="cert.targetSummary.failed" class="text-status-danger">下发失败 {{ cert.targetSummary.failed }}</span>
+                    <span v-if="cert.targetSummary.pendingCatchup" class="text-status-warn">待补发 {{ cert.targetSummary.pendingCatchup }}</span>
+                    <span v-if="certDriftCountMap[cert.id]" class="text-status-warn">观测漂移 {{ certDriftCountMap[cert.id] }}</span>
                   </div>
                 </div>
-              </div>
-            </InkCard>
-          </div>
+                <div class="cert-actions flex flex-wrap items-center justify-end gap-1">
+                  <Button v-if="pendingBindTarget" variant="default" @click="openDetailCertSheet(cert, pendingBindTarget)">
+                    <Link2 :size="14" />绑定到此证书
+                  </Button>
+                  <Button
+                    v-if="cert.status === 'failed'"
+                    variant="ghost"
+                    title="填入脱敏的排查草稿，不会自动发送"
+                    :disabled="isIssuing(cert) || claudeStore.isResponding.value || claudeStore.preparingDraft.value"
+                    @click="diagnoseIssue(cert)"
+                  >
+                    <Sparkles :size="14" />AI 排查
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    :disabled="isIssuing(cert)"
+                    title="手动签发后，仍需在详情中确认下发"
+                    @click="handleQuickIssue(cert)"
+                  >
+                    <RefreshCw v-if="isIssuing(cert)" :size="14" class="animate-spin" />
+                    <RotateCcw v-else-if="cert.hasCertificate" :size="14" />
+                    <Play v-else :size="14" />
+                    {{
+                      isIssuing(cert) ? '签发中…'
+                        : cert.status === 'failed' ? '重试签发'
+                          : cert.status === 'renew_due' ? '续期'
+                            : cert.hasCertificate ? '重签' : '签发'
+                    }}
+                  </Button>
+                  <Button @click="openDetailCertSheet(cert)">详情 / 下发</Button>
+                  <Button variant="ghost" :aria-label="`编辑证书 ${cert.name}`" title="编辑证书" @click="openEditCertSheet(cert)">
+                    <Pencil :size="15" /><span class="action-label">编辑</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    class="hover:bg-status-danger-bg hover:text-status-danger"
+                    :disabled="isIssuing(cert)"
+                    :aria-label="`删除证书 ${cert.name}`"
+                    title="删除证书"
+                    @click="certStore.requestDeleteCertificate(cert, () => handleCertDeleted(cert.id))"
+                  >
+                    <Trash2 :size="15" /><span class="action-label">删除</span>
+                  </Button>
+                </div>
+              </li>
+            </ul>
+          </InkCard>
         </TabsContent>
 
         <!-- ==================== Tab 2: 多 ACME 账户管理 ==================== -->
         <TabsContent value="acme" class="mt-3 space-y-3">
-          <div class="flex items-center gap-2 rounded-md border border-border bg-muted/35 px-3 py-2 text-[11px] text-ink-2">
+          <!-- 首次使用快捷体验：填邮箱一键创建默认 Let's Encrypt 账户 -->
+          <InkCard
+            v-if="!certStore.isLoadingAcmeAccounts.value && !certStore.acmeLoadError.value && acmeAccounts.length === 0 && !acmeFormMode"
+            seed="cert-quick-le-onboarding"
+            density="crisp"
+            padding="md"
+            status="ok"
+          >
+            <form
+              class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+              @submit.prevent="handleQuickCreateLetsEncrypt"
+            >
+              <div class="flex min-w-0 items-start gap-2.5">
+                <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--ll-ok-border)] bg-status-ok-bg text-status-ok">
+                  <Sparkles class="h-4 w-4" />
+                </div>
+                <div class="min-w-0 space-y-0.5">
+                  <h2 class="text-[13.5px] font-semibold text-ink">
+                    用联系邮箱创建默认 Let's Encrypt 账户
+                  </h2>
+                  <p class="text-[13px] text-ink-muted">
+                    账户私钥由控制面生成并加密保存，不会回显。其他 CA 请使用「添加 ACME 账户」。
+                  </p>
+                  <p v-if="quickError" class="text-[13px] text-status-danger">{{ quickError }}</p>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 lg:shrink-0">
+                <Input
+                  v-model="quickEmail"
+                  type="email"
+                  size="sm"
+                  class="w-full sm:w-64"
+                  aria-label="Let's Encrypt 联系邮箱"
+                  placeholder="输入通知邮箱，如 ops@example.com"
+                />
+                <Button type="submit" size="xs" variant="default" :disabled="quickSaving">
+                  <RefreshCw v-if="quickSaving" class="h-3 w-3 animate-spin" />
+                  <Sparkles v-else class="h-3 w-3" />
+                  <span>{{ quickSaving ? '创建中…' : "一键创建 Let's Encrypt" }}</span>
+                </Button>
+              </div>
+            </form>
+          </InkCard>
+
+          <div class="flex items-center gap-2 rounded-md border border-border bg-muted/35 px-3 py-2 text-[13px] text-ink-2">
             <Lock class="h-3.5 w-3.5 shrink-0 text-ink-muted" />
             <span>
-              支持 Let's Encrypt（生产 / Staging）、ZeroSSL（EAB）、Google Trust Services（EAB）及自定义 HTTPS Directory URL；账户私钥与 EAB HMAC 密钥全部加密落库，仅展示脱敏掩码。
+              支持 Let's Encrypt、ZeroSSL、Google Trust Services 和自定义 CA。账户私钥与 EAB 密钥加密保存，仅显示掩码。
             </span>
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-mono-num text-xs font-medium text-ink-2">
-              已配置 <strong class="text-ink">{{ acmeAccounts.length }}</strong> 个 ACME 账户
-            </span>
-
+            <span class="font-medium text-ink">签发账户</span>
             <Button
               size="xs"
               variant="default"
@@ -1447,7 +1312,7 @@ watch(managedCertificates, (certs) => {
 
           <div
             v-if="certStore.acmeLoadError.value"
-            class="flex items-start gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+            class="flex items-start gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-[13px] text-status-danger"
           >
             <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{{ certStore.acmeLoadError.value }}</span>
@@ -1456,11 +1321,11 @@ watch(managedCertificates, (certs) => {
           <!-- Add / Edit ACME Account Form -->
           <form
             v-if="acmeFormMode !== null"
-            class="space-y-3 rounded-lg border border-[var(--ll-marker-border)] bg-card p-4 text-xs shadow-[var(--ll-shadow-sm)]"
+            class="space-y-3 rounded-lg border border-[var(--ll-marker-border)] bg-card p-4 text-[13px] shadow-[var(--ll-shadow-sm)]"
             @submit.prevent="handleSaveAcmeAccount"
           >
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[13px] font-semibold text-ink">
+              <span class="min-w-0 text-[13px] font-semibold text-ink">
                 {{ acmeFormMode === 'edit' ? `编辑 ACME 账户 · ${editingAcme?.name}` : '添加 ACME 账户' }}
               </span>
               <button
@@ -1475,21 +1340,22 @@ watch(managedCertificates, (certs) => {
 
             <!-- CA Provider selector -->
             <div class="space-y-1.5">
-              <span class="text-[11px] font-medium text-ink-muted">证书颁发机构（CA）</span>
+              <span class="font-medium text-ink-muted">证书颁发机构（CA）</span>
               <div
                 role="group"
                 aria-label="选择 ACME CA"
-                class="grid grid-cols-2 gap-1.5 rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-1 sm:grid-cols-5"
+                class="grid grid-cols-2 gap-1.5 rounded-[6px] border border-border bg-muted p-1 sm:grid-cols-5"
               >
                 <button
                   v-for="ca in CA_PROVIDER_LIST"
                   :key="ca"
                   type="button"
                   :disabled="acmeFormMode === 'edit'"
-                  class="flex h-7 cursor-pointer items-center justify-center rounded-[4px] px-2 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-65"
+                  :aria-pressed="acmeProvider === ca"
+                  class="flex min-h-[32px] cursor-pointer items-center justify-center rounded-[4px] px-2 text-[13px] font-medium transition-all disabled:cursor-not-allowed disabled:opacity-65"
                   :class="
                     acmeProvider === ca
-                      ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]'
+                      ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]'
                       : 'text-ink-muted hover:text-ink'
                   "
                   @click="selectAcmeProvider(ca)"
@@ -1497,12 +1363,12 @@ watch(managedCertificates, (certs) => {
                   <span class="truncate">{{ ACME_CA_META[ca].shortLabel }}</span>
                 </button>
               </div>
-              <p class="text-[11px] text-ink-muted">{{ currentCaMeta.description }}</p>
+              <p class="text-[13px] text-ink-muted">{{ currentCaMeta.description }}</p>
             </div>
 
             <div class="grid gap-3 sm:grid-cols-2">
               <label class="block space-y-1">
-                <span class="text-[11px] font-medium text-ink-muted">联系邮箱（必填）</span>
+                <span class="text-[13px] font-medium text-ink-muted">联系邮箱（必填）</span>
                 <Input
                   v-model="acmeEmail"
                   type="email"
@@ -1512,7 +1378,7 @@ watch(managedCertificates, (certs) => {
               </label>
 
               <label class="block space-y-1">
-                <span class="text-[11px] font-medium text-ink-muted">账户名称（留空自动生成）</span>
+                <span class="text-[13px] font-medium text-ink-muted">账户名称（留空自动生成）</span>
                 <Input
                   v-model="acmeName"
                   size="sm"
@@ -1523,7 +1389,7 @@ watch(managedCertificates, (certs) => {
 
             <!-- Directory URL -->
             <label class="block space-y-1">
-              <span class="text-[11px] font-medium text-ink-muted">
+              <span class="text-[13px] font-medium text-ink-muted">
                 ACME Directory URL（强制 https://）
               </span>
               <Input
@@ -1541,7 +1407,7 @@ watch(managedCertificates, (certs) => {
               class="space-y-2.5 rounded-md border border-border/80 bg-muted/20 p-3"
             >
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-[11.5px] font-medium text-ink">
+                <span class="text-[13px] font-medium text-ink">
                   External Account Binding (EAB)
                   <span class="text-ink-muted">
                     {{ currentCaMeta.requiresEab ? '（必填）' : '（可选）' }}
@@ -1559,7 +1425,7 @@ watch(managedCertificates, (certs) => {
 
               <div class="grid gap-2.5 sm:grid-cols-2">
                 <label class="block space-y-1">
-                  <span class="text-[11px] font-medium text-ink-muted">EAB KID</span>
+                  <span class="text-[13px] font-medium text-ink-muted">EAB KID</span>
                   <Input
                     v-model="acmeEabKid"
                     size="sm"
@@ -1569,7 +1435,7 @@ watch(managedCertificates, (certs) => {
                 </label>
 
                 <label class="block space-y-1">
-                  <span class="text-[11px] font-medium text-ink-muted">EAB HMAC 密钥</span>
+                  <span class="text-[13px] font-medium text-ink-muted">EAB HMAC 密钥</span>
                   <Input
                     v-model="acmeEabHmacKey"
                     type="password"
@@ -1585,8 +1451,8 @@ watch(managedCertificates, (certs) => {
               </div>
             </div>
 
-            <div class="flex items-center justify-between rounded-md border border-border/80 bg-muted/25 px-3 py-2">
-              <span class="text-xs font-medium text-ink">设为默认签发 ACME 账户</span>
+            <div class="flex items-center justify-between gap-2 rounded-md border border-border/80 bg-muted/25 px-3 py-2">
+              <span class="text-[13px] font-medium text-ink">设为默认签发 ACME 账户</span>
               <Switch
                 :model-value="acmeIsDefault"
                 aria-label="设为默认 ACME 账户"
@@ -1594,7 +1460,7 @@ watch(managedCertificates, (certs) => {
               />
             </div>
 
-            <p v-if="acmeFormError" class="text-[11px] text-status-danger">{{ acmeFormError }}</p>
+            <p v-if="acmeFormError" class="text-[13px] text-status-danger">{{ acmeFormError }}</p>
 
             <div class="flex items-center justify-end gap-1.5 border-t border-border pt-2.5">
               <Button type="button" size="xs" variant="ghost" @click="closeAcmeForm">取消</Button>
@@ -1609,7 +1475,7 @@ watch(managedCertificates, (certs) => {
           <!-- ACME Account Cards -->
           <div
             v-if="certStore.isLoadingAcmeAccounts.value && acmeAccounts.length === 0"
-            class="flex items-center gap-2 py-6 text-xs text-ink-muted"
+            class="flex items-center gap-2 py-6 text-[13px] text-ink-muted"
           >
             <RefreshCw class="h-3.5 w-3.5 animate-spin" />
             <span>正在加载 ACME 账户…</span>
@@ -1627,16 +1493,11 @@ watch(managedCertificates, (certs) => {
               padding="sm"
               :selected="editingAcme?.id === acct.id"
             >
-              <div class="flex h-full flex-col gap-2 text-xs">
+              <div class="flex h-full flex-col gap-2 text-[13px]">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0 flex-1 space-y-1">
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span
-                        class="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10.5px] font-medium leading-none"
-                        :class="getAcmeCaBadgeClass(acct.caProvider)"
-                      >
-                        {{ getAcmeCaLabel(acct.caProvider) }}
-                      </span>
+                      <span class="font-medium text-ink-2">{{ getAcmeCaLabel(acct.caProvider) }}</span>
                       <span class="min-w-0 truncate text-[13px] font-semibold text-ink" :title="acct.name">
                         {{ acct.name }}
                       </span>
@@ -1645,7 +1506,7 @@ watch(managedCertificates, (certs) => {
                       </Badge>
                     </div>
 
-                    <div class="font-mono-num truncate text-[11px] text-ink-2" :title="acct.email">
+                    <div class="font-mono-num truncate text-[13px] text-ink-2" :title="acct.email">
                       {{ acct.email }}
                     </div>
                   </div>
@@ -1655,7 +1516,7 @@ watch(managedCertificates, (certs) => {
                   </Badge>
                 </div>
 
-                <div class="space-y-1 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-[11px]">
+                <div class="space-y-1 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-[13px]">
                   <div class="flex items-center gap-1.5 text-ink-muted">
                     <span class="shrink-0">Directory:</span>
                     <span class="font-mono-num min-w-0 truncate text-ink-2" :title="acct.directoryUrl">
@@ -1680,7 +1541,7 @@ watch(managedCertificates, (certs) => {
                 </div>
 
                 <div class="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
-                  <span class="font-mono-num text-[10.5px] text-ink-faint">
+                  <span class="font-mono-num text-[12px] text-ink-faint">
                     创建于 {{ formatTimeShort(acct.createdAt) }}
                   </span>
 
@@ -1689,7 +1550,7 @@ watch(managedCertificates, (certs) => {
                       v-if="!acct.isDefault"
                       size="xs"
                       variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px]"
+                      class="h-6 gap-1 px-1.5 text-[13px]"
                       @click="handleSetDefaultAcme(acct)"
                     >
                       <Star class="h-3 w-3" />
@@ -1699,7 +1560,7 @@ watch(managedCertificates, (certs) => {
                     <Button
                       size="xs"
                       variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px]"
+                      class="h-6 gap-1 px-1.5 text-[13px]"
                       @click="openEditAcmeForm(acct)"
                     >
                       <Pencil class="h-3 w-3" />
@@ -1709,7 +1570,7 @@ watch(managedCertificates, (certs) => {
                     <Button
                       size="xs"
                       variant="ghost"
-                      class="h-6 gap-1 px-1.5 text-[11px] text-ink-muted hover:bg-status-danger-bg hover:text-status-danger"
+                      class="h-6 gap-1 px-1.5 text-[13px] text-ink-muted hover:bg-status-danger-bg hover:text-status-danger"
                       @click="handleDeleteAcme(acct)"
                     >
                       <Trash2 class="h-3 w-3" />
@@ -1748,11 +1609,95 @@ watch(managedCertificates, (certs) => {
         :open="detailSheetOpen"
         :cert="selectedCert"
         :initial-target-prefill="activeTargetPrefill"
-        @update:open="(v) => { detailSheetOpen = v; if (!v) activeTargetPrefill = null }"
-        @edit="(c) => { detailSheetOpen = false; openEditCertSheet(c) }"
+        @update:open="handleDetailChange"
+        @edit="(c) => { handleDetailChange(false); openEditCertSheet(c) }"
+        @diagnose="diagnoseIssue"
         @deleted="handleCertDeleted"
         @target-prefill-consumed="handleTargetPrefillConsumed"
       />
     </template>
   </div>
 </template>
+
+<style scoped>
+.cert-workspace { container: certificates / inline-size; overflow-wrap: anywhere; }
+.control { height: 36px; }
+.tab-count { color: var(--ll-ink-muted); font-variant-numeric: tabular-nums; }
+.cert-search { flex: 1 1 220px; min-width: 0; max-width: 320px; }
+.cert-filters button {
+  min-height: 34px;
+  color: var(--ll-ink-muted);
+  border-color: transparent;
+  cursor: pointer;
+}
+.cert-filters button:hover { background: var(--ll-surface-hover); color: var(--ll-ink); }
+.cert-filters [data-tone="warn"] { color: var(--ll-warn); background: var(--ll-warn-bg); }
+.cert-filters [data-tone="danger"] { color: var(--ll-danger); background: var(--ll-danger-bg); }
+.cert-filters [aria-pressed="true"] {
+  color: var(--ll-ink);
+  background: var(--ll-marker-soft);
+  border-color: var(--ll-marker-border);
+  box-shadow: inset 0 -2px var(--ll-marker);
+}
+.cert-grid {
+  display: grid;
+  grid-template-columns: minmax(155px, 1.5fr) minmax(106px, .8fr) minmax(186px, 1fr) minmax(115px, 1fr) 226px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.cert-head { padding-block: 9px; border-bottom: 1px solid var(--border); }
+.cert-row:hover { background: var(--ll-surface-hover); }
+.cert-ca { display: grid; }
+.cert-actions button { min-height: 32px; padding-inline: 7px; }
+.action-label { display: none; }
+@container certificates (max-width: 1100px) {
+  .cert-search { flex-basis: 100%; max-width: none; }
+}
+@container certificates (max-width: 890px) {
+  .cert-head { display: none; }
+  .cert-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 14px; }
+  .cert-ca { justify-items: end; }
+  .cert-actions { grid-column: 1 / -1; justify-content: start; padding-top: 8px; border-top: 1px solid var(--border); }
+  .action-label { display: inline; }
+  .cert-workspace :deep(button:not([role="switch"])), .control { min-height: 42px; min-width: 42px; }
+}
+@container certificates (max-width: 515px) {
+  .cert-name, .cert-ca { grid-column: 1 / -1; }
+  .cert-ca { display: flex; flex-wrap: wrap; gap: 3px 10px; }
+  .cert-row { gap: 6px; }
+  .cert-actions { margin-top: 4px; }
+  .cert-tabs :deep([role="tab"]) { flex: 1 0 auto; padding-inline: 4px; }
+  .cert-filters button { flex: 1 0 auto; }
+}
+@container certificates (max-width: 380px) {
+  .tab-count, .action-label { display: none; }
+  .cert-actions { justify-content: space-between; }
+}
+</style>
+
+<!-- Sheet and Select content are teleported out of the workspace. -->
+<style>
+.cert-sheet { overflow-wrap: anywhere; }
+.cert-sheet summary { min-height: 32px; padding-block: 6px; }
+.cert-sheet button > span, .cert-workspace button > span { min-width: 0; }
+.cert-sheet [role="combobox"] span { min-width: 0; }
+.cert-sheet :is(button:not([role="switch"]), input:not([type="hidden"]), textarea),
+.cert-options [role="option"], .cert-workspace :is(button:not([role="switch"]), input:not([type="hidden"])) {
+  font-size: 13px;
+  min-height: 32px;
+}
+.cert-sheet [role="combobox"] { min-width: 0; max-width: 100%; }
+.cert-options { max-width: calc(100vw - 32px); }
+@media (max-width: 767px), (pointer: coarse) {
+  :is(.cert-workspace, .cert-sheet) :is(button:not([role="switch"]), input:not([type="hidden"]), textarea),
+  .cert-options [role="option"], .cert-sheet summary { min-height: 42px; min-width: 42px; }
+  .cert-sheet summary { padding-block: 11px; }
+  :is(.cert-workspace, .cert-sheet) :is(input, textarea) { font-size: 16px; }
+  :is(.cert-workspace, .cert-sheet) :is(input, textarea)::placeholder { font-size: 13px; }
+  :is(.cert-workspace, .cert-sheet) [role="switch"]::after {
+    content: ''; position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
+    width: 44px; height: 44px;
+  }
+}
+</style>

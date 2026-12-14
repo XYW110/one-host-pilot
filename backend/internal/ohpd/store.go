@@ -505,6 +505,8 @@ type Store interface {
 
 	// Host Reads
 	ListHosts(ctx context.Context, now time.Time) ([]protocol.ServerNode, error)
+	ListHostTrends(ctx context.Context, limit int) (map[string][]protocol.HostTrendPoint, error)
+	ListRuntimeIndex(ctx context.Context) ([]RuntimeIndexItem, error)
 	GetHost(ctx context.Context, hostID string, now time.Time) (*protocol.ServerNode, error)
 	GetHostDetail(ctx context.Context, hostID string, now time.Time, historyLimit int) (*protocol.HostDetailBundle, error)
 
@@ -835,14 +837,18 @@ func ConvertProbeSystemdUnits(hostID string, units []protocol.ProbeSystemdUnit, 
 	return out
 }
 
+func dockerObjectID(hostID, id, name string) string {
+	if id != "" {
+		return id
+	}
+	return fmt.Sprintf("%s:docker:%s", hostID, name)
+}
+
 // ConvertProbeDockerContainers maps wire ProbeDockerContainer slice to API DockerContainer slice.
 func ConvertProbeDockerContainers(hostID string, ctrs []protocol.ProbeDockerContainer, linkedServices map[string]string) []protocol.DockerContainer {
 	out := make([]protocol.DockerContainer, 0, len(ctrs))
 	for _, c := range ctrs {
-		id := c.ID
-		if id == "" {
-			id = fmt.Sprintf("%s:docker:%s", hostID, c.Name)
-		}
+		id := dockerObjectID(hostID, c.ID, c.Name)
 		ports := c.Ports
 		if ports == nil {
 			ports = []string{}

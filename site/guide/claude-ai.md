@@ -37,7 +37,9 @@
 
 ### 第 2 步：打开 AI 抽屉
 
-按 **`Ctrl+J`**（macOS 按 **`Cmd+J`**）或点击页面右上角的 **AI 助手** 按钮，即可在右侧滑出对话抽屉；点击抽屉顶栏的 **权限速览胶囊** 可随时一键跳回权限设置。
+按 **`Ctrl+J`**（macOS 按 **`Cmd+J`**）或点击页面右上角的 **Claude AI**，手机上也可点底部的 **AI**。点击抽屉里的权限摘要可跳回权限设置。
+
+**从一段日志开始**：<a href="/one-host-pilot/demo/#/hosts/host-sg-app-01?tab=docker&amp;focus=ctr-sg-billing-worker" target="_self">打开异常容器示例</a>，点 `billing-worker`，在「实时日志」选择含 `OOMKilled` 的一行并添加到 AI 草稿。手机上可用「按行选」。核对脱敏片段和目标主机，确认后再发送。演示只返回模拟分析；真实环境下请自行检查是否仍有敏感信息。
 
 ![内置 AI 运维助手抽屉](/images/guide/claude-ai.png)
 

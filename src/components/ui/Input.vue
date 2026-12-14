@@ -238,7 +238,7 @@ function onInput(event: Event) {
         isLooseleaf
           ? 'flex w-full rounded-[var(--ll-radius)] border-0 bg-surface text-ink placeholder:text-ink-faint shadow-[var(--ll-shadow-sm)] transition-[background-color,box-shadow] duration-150 focus:outline-none focus:shadow-[var(--ll-shadow)] disabled:cursor-not-allowed disabled:bg-paper-2 disabled:opacity-60'
           : 'flex w-full rounded-[6px] border border-border bg-card text-foreground placeholder:text-muted-foreground transition-[border-color,box-shadow] duration-150 focus:border-[var(--ds-gray-alpha-600)] focus:shadow-[0_0_0_3px_var(--ds-gray-alpha-200)] focus:outline-none focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--ds-gray-alpha-200)] disabled:cursor-not-allowed disabled:bg-[var(--ds-gray-100)] disabled:opacity-50',
-        size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-[13px]',
+        size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-[34px] px-3 text-[13px] max-sm:min-h-[40px] max-sm:text-[16px]',
         mono && 'font-mono-num',
         shouldApplySecretMaskClass && 'ohp-secret-mask',
         props.class

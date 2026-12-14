@@ -173,6 +173,7 @@ const activePillPath = computed(() =>
               'group-data-[variant=underline]/tabs-list:px-3 group-data-[variant=underline]/tabs-list:py-2 group-data-[variant=underline]/tabs-list:text-[13px] group-data-[variant=underline]/tabs-list:after:pointer-events-none group-data-[variant=underline]/tabs-list:after:absolute group-data-[variant=underline]/tabs-list:after:inset-x-0 group-data-[variant=underline]/tabs-list:after:bottom-0 group-data-[variant=underline]/tabs-list:after:h-[2px] group-data-[variant=underline]/tabs-list:after:bg-transparent group-data-[variant=underline]/tabs-list:after:transition-colors group-data-[variant=underline]/tabs-list:data-[state=active]:font-medium group-data-[variant=underline]/tabs-list:data-[state=active]:text-foreground group-data-[variant=underline]/tabs-list:data-[state=active]:after:bg-foreground',
               'group-data-[variant=pill]/tabs-list:rounded-[4px] group-data-[variant=pill]/tabs-list:px-2.5 group-data-[variant=pill]/tabs-list:py-1 group-data-[variant=pill]/tabs-list:text-xs group-data-[variant=pill]/tabs-list:data-[state=active]:bg-card group-data-[variant=pill]/tabs-list:data-[state=active]:font-medium group-data-[variant=pill]/tabs-list:data-[state=active]:text-foreground group-data-[variant=pill]/tabs-list:data-[state=active]:shadow-[var(--ds-shadow-small)]',
             ],
+        'group-data-[variant=underline]/tabs-list:max-sm:min-h-[42px]',
         props.class
       )
     "

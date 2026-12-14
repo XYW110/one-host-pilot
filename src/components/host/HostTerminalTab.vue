@@ -59,6 +59,28 @@ const FONT_MIN = 12
 const FONT_MAX = 20
 const DEFAULT_FONT_SIZE = 13
 
+// 明确组合键，不锁存 Ctrl，也不把软键排队到下一次连接。
+const softKeys = [
+  { label: 'Esc', code: '\x1b', title: 'Esc' },
+  { label: 'Tab', code: '\t', title: 'Tab' },
+  { label: 'Ctrl+C', code: '\x03', title: 'Ctrl+C · 中断' },
+  { label: 'Ctrl+L', code: '\x0c', title: 'Ctrl+L · 清屏' },
+  { label: '←', cursor: 'D', title: '向左' },
+  { label: '↑', cursor: 'A', title: '向上' },
+  { label: '↓', cursor: 'B', title: '向下' },
+  { label: '→', cursor: 'C', title: '向右' },
+] as const
+
+function pressSoftKey(key: typeof softKeys[number]) {
+  if (!term || sessionState.value !== 'connected' || !ptyReadyForCmd) return
+  // 与物理键盘共用 xterm 的 onData 及演示分支；编辑器可启用应用光标模式。
+  const data = 'cursor' in key
+    ? `\x1b${term.modes.applicationCursorKeysMode ? 'O' : '['}${key.cursor}`
+    : key.code
+  term.input(data)
+  term.focus()
+}
+
 const preflight = ref<TerminalPreflightResponse | null>(null)
 const loadingPreflight = ref(false)
 const preflightError = ref<string | null>(null)
@@ -69,6 +91,15 @@ const sessionError = ref<string | null>(null)
 const liveSshTarget = ref<string>('')
 const fontSize = ref<number>(DEFAULT_FONT_SIZE)
 const isFullscreen = ref(false)
+// 手机键盘通常只压缩 visualViewport，不改变 100dvh。全屏时同时跟随视口平移。
+const viewportHeight = ref('100dvh')
+const viewportTop = ref('0px')
+function syncViewport() {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  viewportHeight.value = `${Math.round(viewport.height)}px`
+  viewportTop.value = `${Math.round(viewport.offsetTop)}px`
+}
 const termSize = ref<{ cols: number; rows: number }>({ cols: 100, rows: 32 })
 const elapsedSec = ref(0)
 
@@ -747,10 +778,11 @@ function handleWindowResize() {
 }
 
 onMounted(() => {
+  syncViewport()
   initTerminalInstance()
-  if (typeof window !== 'undefined') {
-    window.addEventListener('resize', handleWindowResize)
-  }
+  window.addEventListener('resize', handleWindowResize)
+  window.visualViewport?.addEventListener('resize', syncViewport)
+  window.visualViewport?.addEventListener('scroll', syncViewport)
 })
 
 watch(
@@ -777,371 +809,418 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', handleWindowResize)
-  }
+  window.removeEventListener('resize', handleWindowResize)
+  window.visualViewport?.removeEventListener('resize', syncViewport)
+  window.visualViewport?.removeEventListener('scroll', syncViewport)
   disposeTerminal()
 })
 </script>
 
 <template>
-  <div
-    :class="
-      isFullscreen
-        ? 'fixed inset-0 z-50 flex flex-col bg-background p-3 sm:p-4'
-        : 'space-y-3'
-    "
-  >
-    <InkCard
-      :seed="`host-terminal-${host.id}`"
-      density="crisp"
-      padding="none"
-      :class="isFullscreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'overflow-hidden'"
+  <Teleport to="body" :disabled="!isFullscreen">
+    <div
+      class="terminal-panel min-w-0"
+      :class="{ 'terminal-full fixed inset-x-0 z-50 flex flex-col bg-background sm:p-2': isFullscreen }"
+      :style="{ '--terminal-height': viewportHeight, '--terminal-top': viewportTop }"
     >
-      <!-- Top Toolbar -->
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2 text-xs">
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <div class="flex items-center gap-1.5">
-            <TerminalIcon class="h-3.5 w-3.5 shrink-0 text-marker" />
-            <span class="font-hand text-[13.5px] font-semibold text-ink">SSH 终端</span>
-          </div>
+      <InkCard
+        :seed="`host-terminal-${host.id}`"
+        density="crisp"
+        padding="none"
+        :class="isFullscreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'overflow-hidden'"
+      >
+        <!-- Top Toolbar -->
+        <div class="terminal-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2 text-xs">
+          <div class="terminal-status flex min-w-0 items-center gap-2">
+            <div class="flex shrink-0 items-center gap-1.5">
+              <TerminalIcon class="h-3.5 w-3.5 shrink-0 text-marker" />
+              <span class="font-hand text-[13.5px] font-semibold text-ink">SSH 终端</span>
+            </div>
 
-          <span
-            class="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2 py-0.5 font-mono-num text-[11px] text-ink-2"
-          >
-            <span class="h-2 w-2 shrink-0 rounded-full" :class="statusDotClass" />
-            <span>{{ statusLabel }}</span>
-          </span>
-
-          <Badge
-            v-if="targetDisplay"
-            variant="secondary"
-            size="xs"
-            mono
-            class="max-w-[260px] truncate"
-            :title="targetDisplay"
-          >
-            {{ targetDisplay }}
-          </Badge>
-
-          <span
-            v-if="hasEverConnected"
-            class="hidden font-mono-num text-[10.5px] text-ink-faint sm:inline"
-          >
-            {{ termSize.cols }}×{{ termSize.rows }}
-          </span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5">
-          <!-- Safe 1-click quick-run pill from route ?cmd=... (never auto-executes without explicit click) -->
-          <div
-            v-if="suggestedCmd"
-            class="inline-flex max-w-[260px] items-center overflow-hidden rounded-md border border-[var(--ll-marker-border)] bg-[var(--ll-marker-soft)] text-[11px] font-medium text-[var(--ll-marker)]"
-          >
-            <button
-              type="button"
-              class="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 px-2 transition-colors hover:bg-[var(--ll-marker)] hover:text-[var(--ll-marker-fg)] disabled:cursor-not-allowed disabled:opacity-45"
-              :disabled="
-                !canConnect && sessionState !== 'connected' && sessionState !== 'connecting'
-              "
-              :title="
-                sessionState === 'connected'
-                  ? `在当前 SSH 终端中运行：${suggestedCmd}`
-                  : `连接终端并在就绪后运行：${suggestedCmd}`
-              "
-              @click="runSuggestedCmd"
-            >
-              <Play class="h-3 w-3 shrink-0 fill-current" />
-              <span class="truncate font-mono-num">
-                {{ pendingRunCmd ? `等待运行 ${suggestedCmd}` : `运行 ${suggestedCmd}` }}
-              </span>
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center border-l border-[var(--ll-marker-border)]/70 transition-colors hover:bg-[var(--ll-marker)]/15"
-              title="忽略建议命令"
-              aria-label="忽略建议命令"
-              @click="dismissSuggestedCmd"
-            >
-              <X class="h-3 w-3" />
-            </button>
-          </div>
-
-          <Button
-            v-if="sessionState === 'connected' || sessionState === 'connecting'"
-            size="xs"
-            variant="destructive-outline"
-            @click="disconnectTerminal"
-          >
-            <Power class="h-3 w-3" />
-            <span>断开</span>
-          </Button>
-
-          <Button
-            v-else
-            size="xs"
-            variant="default"
-            :disabled="!canConnect"
-            @click="connectTerminal"
-          >
-            <RotateCcw v-if="sessionState === 'disconnected'" class="h-3 w-3" />
-            <Plug v-else class="h-3 w-3" />
-            <span>{{ sessionState === 'disconnected' ? '重新连接' : '连接终端' }}</span>
-          </Button>
-
-          <Button
-            size="xs"
-            variant="outline"
-            :disabled="!hasEverConnected"
-            title="清空当前终端屏幕"
-            @click="clearTerminal"
-          >
-            <Eraser class="h-3 w-3" />
-            <span>清屏</span>
-          </Button>
-
-          <div class="inline-flex items-center overflow-hidden rounded-md border border-border bg-card">
-            <button
-              type="button"
-              class="h-6 cursor-pointer px-1.5 font-mono-num text-[11px] text-ink-2 transition-colors hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="fontSize <= FONT_MIN"
-              title="缩小字号"
-              @click="adjustFontSize(-1)"
-            >
-              A-
-            </button>
             <span
-              class="border-x border-border/70 px-1.5 font-mono-num text-[10.5px] text-ink-muted select-none"
-              :title="`当前字号 ${fontSize}px`"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2 py-0.5 font-mono-num text-[11px] text-ink-2"
             >
-              {{ fontSize }}
+              <span class="h-2 w-2 shrink-0 rounded-full" :class="statusDotClass" />
+              <span>{{ statusLabel }}</span>
             </span>
-            <button
-              type="button"
-              class="h-6 cursor-pointer px-1.5 font-mono-num text-[11px] text-ink-2 transition-colors hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="fontSize >= FONT_MAX"
-              title="放大字号"
-              @click="adjustFontSize(1)"
+
+            <Badge
+              v-if="targetDisplay"
+              variant="secondary"
+              size="xs"
+              mono
+              class="min-w-0 max-w-[260px] shrink overflow-hidden [&>span]:min-w-0"
+              :title="targetDisplay"
             >
-              A+
-            </button>
+              <span class="truncate">{{ targetDisplay }}</span>
+            </Badge>
+
+            <span
+              v-if="hasEverConnected"
+              class="hidden font-mono-num text-[10.5px] text-ink-faint sm:inline"
+            >
+              {{ termSize.cols }}×{{ termSize.rows }}
+            </span>
           </div>
 
-          <Button
-            size="xs"
-            variant="outline"
-            title="打开 Claude AI 助手协助排查当前主机"
-            @click="openClaudeForTerminal"
-          >
-            <Sparkles class="h-3 w-3 text-marker" />
-            <span>问 AI</span>
-          </Button>
-
-          <Button
-            size="xs"
-            variant="outline"
-            :title="isFullscreen ? '退出全屏' : '全屏终端'"
-            @click="toggleFullscreen"
-          >
-            <Minimize2 v-if="isFullscreen" class="h-3 w-3" />
-            <Maximize2 v-else class="h-3 w-3" />
-            <span>{{ isFullscreen ? '退出全屏' : '全屏' }}</span>
-          </Button>
-        </div>
-      </div>
-
-      <!-- Inline Preflight / Session Alert Strip -->
-      <div
-        v-if="preflightError"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
-      >
-        <div class="flex items-center gap-1.5">
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-          <span>{{ preflightError }}</span>
-        </div>
-        <Button size="xs" variant="outline" @click="loadPreflight">
-          <RefreshCw class="h-3 w-3" />
-          <span>重试</span>
-        </Button>
-      </div>
-
-      <div
-        v-else-if="isHostDisconnected"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-xs text-status-warn"
-      >
-        <div class="flex items-center gap-1.5">
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-          <span>
-            {{ preflight?.message || '主机探针已断联，禁止建立新的交互式 SSH 终端会话。' }}
-          </span>
-        </div>
-        <Button size="xs" variant="outline" @click="loadPreflight">
-          <RefreshCw class="h-3 w-3" />
-          <span>重新检查</span>
-        </Button>
-      </div>
-
-      <div
-        v-else-if="preflight && isSshNotConfigured"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-xs text-status-warn"
-      >
-        <div class="flex items-center gap-1.5">
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-          <span>
-            {{ preflight.message || '尚未配置该主机的主控 SSH 连接信息，请先完成配置并测试连通。' }}
-          </span>
-        </div>
-        <Button size="xs" variant="default" @click="goHostSettings">
-          <Settings2 class="h-3 w-3" />
-          <span>前往主机设置配置 SSH</span>
-        </Button>
-      </div>
-
-      <div
-        v-else-if="preflight && isMasterKeyMissing"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
-      >
-        <div class="flex items-center gap-1.5">
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-          <span>
-            {{ preflight.message || '主控 SSH 私钥尚未就绪，请检查控制面密钥目录。' }}
-          </span>
-        </div>
-        <Button size="xs" variant="outline" @click="loadPreflight">
-          <RefreshCw class="h-3 w-3" />
-          <span>重新检查</span>
-        </Button>
-      </div>
-
-      <div
-        v-else-if="sessionError"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
-      >
-        <div class="flex items-center gap-1.5">
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-          <span>{{ sessionError }}</span>
-        </div>
-        <Button v-if="canConnect" size="xs" variant="outline" @click="connectTerminal">
-          <RotateCcw class="h-3 w-3" />
-          <span>重新连接</span>
-        </Button>
-      </div>
-
-      <!-- Dark Terminal Canvas Wrapper -->
-      <div
-        class="relative w-full bg-[#131316]"
-        :class="
-          isFullscreen
-            ? 'h-[calc(100vh-4.75rem)] min-h-[360px]'
-            : 'h-[560px] min-h-[420px] max-h-[72vh]'
-        "
-      >
-        <div
-          ref="terminalViewportRef"
-          class="h-full w-full overflow-hidden p-2.5"
-          @click="term?.focus()"
-        />
-
-        <!-- Pre-connect Ready / Blocked Overlay (hidden once user initiates a session) -->
-        <div
-          v-if="!hasEverConnected"
-          class="absolute inset-0 z-10 flex items-center justify-center bg-[#131316]/88 p-4 backdrop-blur-[1px]"
-        >
-          <div class="w-full max-w-md space-y-3 rounded-xl border border-white/10 bg-[#1b1b1f] p-5 text-center text-[#ededed] shadow-[var(--ds-shadow-modal)]">
-            <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-[#131316] text-[#52a8ff]">
-              <RefreshCw v-if="loadingPreflight" class="h-5 w-5 animate-spin" />
-              <TerminalIcon v-else class="h-5 w-5" />
-            </div>
-
-            <div class="space-y-1">
-              <h3 class="text-sm font-semibold tracking-tight text-[#ededed]">
-                {{
-                  loadingPreflight
-                    ? '正在检查 SSH 终端就绪状态…'
-                    : canConnect
-                      ? `已就绪 · ${host.name}`
-                      : isHostDisconnected
-                        ? '主机已断联，无法连接终端'
-                        : isSshNotConfigured
-                          ? '尚未配置主机 SSH 连接'
-                          : 'SSH 终端暂不可用'
-                }}
-              </h3>
-
-              <p v-if="targetDisplay" class="font-mono-num text-xs text-[#a1a1a1]">
-                目标：{{ targetDisplay }}
-              </p>
-
-              <p class="text-xs leading-relaxed text-[#a1a1a1]">
-                <template v-if="loadingPreflight">
-                  正在校验主控 SSH 密钥、主机状态与连接配置。
-                </template>
-                <template v-else-if="canConnect">
-                  点击下方按钮将使用主控 SSH 密钥发起交互式终端会话，并记录会话启停审计。
-                </template>
-                <template v-else-if="isHostDisconnected">
-                  {{ preflight?.message || '请等待主机探针恢复在线后再尝试建立终端连接。' }}
-                </template>
-                <template v-else-if="isSshNotConfigured">
-                  {{ preflight?.message || '请先在主机设置中填写 SSH 地址并验证公钥连通。' }}
-                </template>
-                <template v-else>
-                  {{ preflightError || preflight?.message || '请检查主控 SSH 密钥或插件启用状态。' }}
-                </template>
-              </p>
-            </div>
-
-            <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
-              <Button
-                v-if="canConnect"
-                size="sm"
-                variant="default"
-                @click="connectTerminal"
-              >
-                <Plug class="h-3.5 w-3.5" />
-                <span>连接终端</span>
-              </Button>
-
-              <Button
-                v-if="canConnect && suggestedCmd"
-                size="sm"
-                variant="outline"
-                class="border-[#52a8ff]/40 bg-[#52a8ff]/12 text-[#52a8ff] hover:bg-[#52a8ff]/22 hover:text-[#ededed]"
+          <div class="terminal-actions flex min-w-0 flex-wrap items-center gap-1.5">
+            <!-- Safe 1-click quick-run pill from route ?cmd=... (never auto-executes without explicit click) -->
+            <div
+              v-if="suggestedCmd"
+              class="inline-flex max-w-[260px] items-center overflow-hidden rounded-md border border-[var(--ll-marker-border)] bg-[var(--ll-marker-soft)] text-[11px] font-medium text-[var(--ll-marker)]"
+            >
+              <button
+                type="button"
+                class="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 px-2 transition-colors hover:bg-[var(--ll-marker)] hover:text-[var(--ll-marker-fg)] disabled:cursor-not-allowed disabled:opacity-45"
+                :disabled="
+                  !canConnect && sessionState !== 'connected' && sessionState !== 'connecting'
+                "
+                :title="
+                  sessionState === 'connected'
+                    ? `在当前 SSH 终端中运行：${suggestedCmd}`
+                    : `连接终端并在就绪后运行：${suggestedCmd}`
+                "
                 @click="runSuggestedCmd"
               >
-                <Play class="h-3.5 w-3.5 fill-current" />
-                <span class="max-w-[200px] truncate font-mono-num">连接并运行 {{ suggestedCmd }}</span>
-              </Button>
-
-              <Button
-                v-else-if="isSshNotConfigured"
-                size="sm"
-                variant="default"
-                @click="goHostSettings"
+                <Play class="h-3 w-3 shrink-0 fill-current" />
+                <span class="truncate font-mono-num">
+                  {{ pendingRunCmd ? `等待运行 ${suggestedCmd}` : `运行 ${suggestedCmd}` }}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center border-l border-[var(--ll-marker-border)]/70 transition-colors hover:bg-[var(--ll-marker)]/15"
+                title="忽略建议命令"
+                aria-label="忽略建议命令"
+                @click="dismissSuggestedCmd"
               >
-                <Settings2 class="h-3.5 w-3.5" />
-                <span>前往主机设置配置 SSH</span>
-              </Button>
+                <X class="h-3 w-3" />
+              </button>
+            </div>
 
-              <Button
-                v-else-if="!loadingPreflight"
-                size="sm"
-                variant="outline"
-                class="border-white/15 bg-white/8 text-[#ededed] hover:bg-white/15"
-                @click="loadPreflight"
+            <Button
+              v-if="sessionState === 'connected' || sessionState === 'connecting'"
+              size="xs"
+              variant="destructive-outline"
+              @click="disconnectTerminal"
+            >
+              <Power class="h-3 w-3" />
+              <span>断开</span>
+            </Button>
+
+            <Button
+              v-else
+              size="xs"
+              variant="default"
+              :disabled="!canConnect"
+              @click="connectTerminal"
+            >
+              <RotateCcw v-if="sessionState === 'disconnected'" class="h-3 w-3" />
+              <Plug v-else class="h-3 w-3" />
+              <span>{{ sessionState === 'disconnected' ? '重新连接' : '连接终端' }}</span>
+            </Button>
+
+            <Button
+              size="xs"
+              variant="outline"
+              :disabled="!hasEverConnected"
+              title="清空当前终端屏幕"
+              aria-label="清屏"
+              @click="clearTerminal"
+            >
+              <Eraser class="h-3.5 w-3.5" />
+              <span class="action-label">清屏</span>
+            </Button>
+
+            <div class="inline-flex items-center overflow-hidden rounded-md border border-border bg-card">
+              <button
+                type="button"
+                class="h-6 cursor-pointer px-1.5 font-mono-num text-[11px] text-ink-2 transition-colors hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="fontSize <= FONT_MIN"
+                title="缩小字号"
+                @click="adjustFontSize(-1)"
               >
-                <RefreshCw class="h-3.5 w-3.5" />
-                <span>重新检查</span>
-              </Button>
+                A-
+              </button>
+              <span
+                class="border-x border-border/70 px-1.5 font-mono-num text-[10.5px] text-ink-muted select-none"
+                :title="`当前字号 ${fontSize}px`"
+              >
+                {{ fontSize }}
+              </span>
+              <button
+                type="button"
+                class="h-6 cursor-pointer px-1.5 font-mono-num text-[11px] text-ink-2 transition-colors hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="fontSize >= FONT_MAX"
+                title="放大字号"
+                @click="adjustFontSize(1)"
+              >
+                A+
+              </button>
+            </div>
+
+            <Button
+              size="xs"
+              variant="outline"
+              title="打开 Claude AI 助手协助排查当前主机"
+              aria-label="问 AI"
+              @click="openClaudeForTerminal"
+            >
+              <Sparkles class="h-3.5 w-3.5 text-marker" />
+              <span class="action-label">问 AI</span>
+            </Button>
+
+            <Button
+              size="xs"
+              variant="outline"
+              :title="isFullscreen ? '退出全屏' : '全屏终端'"
+              :aria-label="isFullscreen ? '退出全屏' : '全屏终端'"
+              @click="toggleFullscreen"
+            >
+              <Minimize2 v-if="isFullscreen" class="h-3.5 w-3.5" />
+              <Maximize2 v-else class="h-3.5 w-3.5" />
+              <span class="action-label">{{ isFullscreen ? '退出全屏' : '全屏' }}</span>
+            </Button>
+          </div>
+        </div>
+
+        <!-- Inline Preflight / Session Alert Strip -->
+        <div
+          v-if="preflightError"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+        >
+          <div class="flex items-center gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+            <span>{{ preflightError }}</span>
+          </div>
+          <Button size="xs" variant="outline" @click="loadPreflight">
+            <RefreshCw class="h-3 w-3" />
+            <span>重试</span>
+          </Button>
+        </div>
+
+        <div
+          v-else-if="isHostDisconnected"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-xs text-status-warn"
+        >
+          <div class="flex items-center gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {{ preflight?.message || '主机探针已断联，禁止建立新的交互式 SSH 终端会话。' }}
+            </span>
+          </div>
+          <Button size="xs" variant="outline" @click="loadPreflight">
+            <RefreshCw class="h-3 w-3" />
+            <span>重新检查</span>
+          </Button>
+        </div>
+
+        <div
+          v-else-if="preflight && isSshNotConfigured"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-xs text-status-warn"
+        >
+          <div class="flex items-center gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {{ preflight.message || '尚未配置该主机的主控 SSH 连接信息，请先完成配置并测试连通。' }}
+            </span>
+          </div>
+          <Button size="xs" variant="default" @click="goHostSettings">
+            <Settings2 class="h-3 w-3" />
+            <span>前往主机设置配置 SSH</span>
+          </Button>
+        </div>
+
+        <div
+          v-else-if="preflight && isMasterKeyMissing"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+        >
+          <div class="flex items-center gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {{ preflight.message || '主控 SSH 私钥尚未就绪，请检查控制面密钥目录。' }}
+            </span>
+          </div>
+          <Button size="xs" variant="outline" @click="loadPreflight">
+            <RefreshCw class="h-3 w-3" />
+            <span>重新检查</span>
+          </Button>
+        </div>
+
+        <div
+          v-else-if="sessionError"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+        >
+          <div class="flex items-center gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+            <span>{{ sessionError }}</span>
+          </div>
+          <Button v-if="canConnect" size="xs" variant="outline" @click="connectTerminal">
+            <RotateCcw class="h-3 w-3" />
+            <span>重新连接</span>
+          </Button>
+        </div>
+
+        <!-- Dark Terminal Canvas Wrapper -->
+        <div class="terminal-canvas relative w-full min-w-0 bg-[#131316]" :class="{ 'has-session': hasEverConnected }">
+          <div
+            ref="terminalViewportRef"
+            class="h-full w-full overflow-hidden p-2.5"
+            @click="term?.focus()"
+          />
+
+          <!-- Pre-connect Ready / Blocked Overlay (hidden once user initiates a session) -->
+          <div
+            v-if="!hasEverConnected"
+            class="absolute inset-0 z-10 flex justify-center overflow-y-auto bg-[#131316]/88 p-2 backdrop-blur-[1px] sm:p-4"
+          >
+            <div class="my-auto min-w-0 max-w-md space-y-3 rounded-xl border border-white/10 bg-[#1b1b1f] p-3 text-center wrap-anywhere text-[#ededed] shadow-[var(--ds-shadow-modal)] sm:p-5 max-sm:[&_button]:min-h-10">
+              <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-[#131316] text-[#52a8ff]">
+                <RefreshCw v-if="loadingPreflight" class="h-5 w-5 animate-spin" />
+                <TerminalIcon v-else class="h-5 w-5" />
+              </div>
+
+              <div class="space-y-1">
+                <h3 class="text-sm font-semibold tracking-tight text-[#ededed]">
+                  {{
+                    loadingPreflight
+                      ? '正在检查 SSH 终端就绪状态…'
+                      : canConnect
+                        ? `已就绪 · ${host.name}`
+                        : isHostDisconnected
+                          ? '主机已断联，无法连接终端'
+                          : isSshNotConfigured
+                            ? '尚未配置主机 SSH 连接'
+                            : 'SSH 终端暂不可用'
+                  }}
+                </h3>
+
+                <p v-if="targetDisplay" class="font-mono-num text-xs text-[#a1a1a1]">
+                  目标：{{ targetDisplay }}
+                </p>
+
+                <p class="text-xs leading-relaxed text-[#a1a1a1]">
+                  <template v-if="loadingPreflight">
+                    正在校验主控 SSH 密钥、主机状态与连接配置。
+                  </template>
+                  <template v-else-if="canConnect">
+                    点击下方按钮将使用主控 SSH 密钥发起交互式终端会话，并记录会话启停审计。
+                  </template>
+                  <template v-else-if="isHostDisconnected">
+                    {{ preflight?.message || '请等待主机探针恢复在线后再尝试建立终端连接。' }}
+                  </template>
+                  <template v-else-if="isSshNotConfigured">
+                    {{ preflight?.message || '请先在主机设置中填写 SSH 地址并验证公钥连通。' }}
+                  </template>
+                  <template v-else>
+                    {{ preflightError || preflight?.message || '请检查主控 SSH 密钥或插件启用状态。' }}
+                  </template>
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button
+                  v-if="canConnect"
+                  size="sm"
+                  variant="default"
+                  @click="connectTerminal"
+                >
+                  <Plug class="h-3.5 w-3.5" />
+                  <span>连接终端</span>
+                </Button>
+
+                <Button
+                  v-if="canConnect && suggestedCmd"
+                  size="sm"
+                  variant="outline"
+                  class="border-[#52a8ff]/40 bg-[#52a8ff]/12 text-[#52a8ff] hover:bg-[#52a8ff]/22 hover:text-[#ededed]"
+                  @click="runSuggestedCmd"
+                >
+                  <Play class="h-3.5 w-3.5 fill-current" />
+                  <span class="max-w-[200px] truncate font-mono-num">连接并运行 {{ suggestedCmd }}</span>
+                </Button>
+
+                <Button
+                  v-else-if="isSshNotConfigured"
+                  size="sm"
+                  variant="default"
+                  @click="goHostSettings"
+                >
+                  <Settings2 class="h-3.5 w-3.5" />
+                  <span>前往主机设置配置 SSH</span>
+                </Button>
+
+                <Button
+                  v-else-if="!loadingPreflight"
+                  size="sm"
+                  variant="outline"
+                  class="border-white/15 bg-white/8 text-[#ededed] hover:bg-white/15"
+                  @click="loadPreflight"
+                >
+                  <RefreshCw class="h-3.5 w-3.5" />
+                  <span>重新检查</span>
+                </Button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </InkCard>
-  </div>
+        <div
+          v-if="hasEverConnected" role="group" aria-label="SSH 终端软键"
+          class="soft-keys hidden shrink-0 gap-1 overflow-x-auto border-t border-border bg-muted p-1.5"
+        >
+          <button
+            v-for="key in softKeys" :key="key.label" type="button"
+            class="inline-flex min-h-[42px] min-w-[42px] flex-1 touch-manipulation cursor-pointer items-center justify-center rounded-[var(--ll-radius)] border border-border bg-card px-1.5 font-mono-num font-medium whitespace-nowrap text-ink select-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            :class="'cursor' in key ? 'text-lg' : 'text-xs'"
+            :disabled="sessionState !== 'connected'" :title="key.title" :aria-label="key.title"
+            @pointerdown.prevent @click="pressSoftKey(key)"
+          >
+            {{ key.label }}
+          </button>
+        </div>
+      </InkCard>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
+.terminal-panel { container: terminal / inline-size; }
+.terminal-full {
+  top: var(--terminal-top);
+  height: var(--terminal-height);
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  overscroll-behavior: contain;
+}
+.terminal-canvas { height: clamp(320px, 64dvh, 560px); }
+.terminal-full .terminal-canvas { min-height: 0; height: auto; flex: 1; }
+@media (max-width: 1023px), (pointer: coarse) {
+  .soft-keys { display: flex; }
+  .soft-keys button { flex-basis: auto; }
+  .terminal-panel:not(.terminal-full) .terminal-canvas.has-session {
+    height: clamp(120px, calc(var(--terminal-height) - 180px), 520px);
+  }
+  @container terminal (max-width: 404px) {
+    .soft-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .terminal-panel:not(.terminal-full) .terminal-canvas.has-session {
+      height: clamp(120px, calc(var(--terminal-height) - 220px), 520px);
+    }
+  }
+  :deep(.xterm-helper-textarea) { font-size: 16px; }
+}
+@container terminal (max-width: 550px) {
+  .terminal-toolbar { gap: 6px; padding: 8px; }
+  .terminal-actions { width: 100%; justify-content: space-between; gap: 4px; }
+  .terminal-actions :deep(button) { min-height: 40px; min-width: 36px; }
+  .action-label { display: none; }
+  .terminal-status { width: 100%; }
+}
+@media (max-height: 480px) and (min-width: 551px) {
+  .terminal-full .terminal-toolbar { flex-wrap: nowrap; padding: 3px 8px; }
+  .terminal-full .terminal-actions { flex-wrap: nowrap; overflow-x: auto; }
+  .terminal-full .terminal-actions :deep(button) { min-height: 36px; min-width: 36px; }
+  .terminal-full .action-label { display: none; }
+  .terminal-full .soft-keys { padding-block: 3px; }
+}
 :deep(.xterm) {
   height: 100%;
 }

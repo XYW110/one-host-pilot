@@ -122,6 +122,8 @@ func TestPGStore_Integration(t *testing.T) {
 			{MountPoint: "/data", Device: "/dev/vdb", FSType: "ext4", UsedPct: protocol.Float64Ptr(92.0)},
 		},
 		Inventory: &protocol.ProbeInventory{
+			DockerContainers: []protocol.ProbeDockerContainer{{Name: "index-test", State: "running"}},
+			SystemdUnits:     []protocol.ProbeSystemdUnit{{Name: "index-test.service", ActiveState: "active"}},
 			CollectorStatuses: map[string]protocol.CollectorState{
 				"docker": {Status: protocol.CollectorStatusOK},
 				"nginx":  {Status: protocol.CollectorStatusRestricted, Reason: "no acl"},
@@ -131,6 +133,20 @@ func TestPGStore_Integration(t *testing.T) {
 	repRec := doJSONReq(t, srv, http.MethodPost, "/api/v1/probe/report", rep, probeHeaders(reg))
 	if repRec.Code != http.StatusOK {
 		t.Fatalf("probe report failed: %d %s", repRec.Code, repRec.Body.String())
+	}
+
+	index, err := srv.store.ListRuntimeIndex(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, item := range index {
+		if item.HostID == hostID {
+			found[item.Kind] = item.ID
+		}
+	}
+	if found["docker"] != hostID+":docker:index-test" || found["systemd"] != "index-test.service" {
+		t.Fatalf("unexpected runtime index: %+v", found)
 	}
 
 	// Verify SQL NULL directly in PostgreSQL.
@@ -153,6 +169,16 @@ func TestPGStore_Integration(t *testing.T) {
 	_ = json.Unmarshal(repRec.Body.Bytes(), &repResp)
 	if repResp.ProbeStatus != protocol.ProbeStatusStale {
 		t.Fatalf("expected stale in PGStore, got %s", repResp.ProbeStatus)
+	}
+
+	trends, err := srv.store.ListHostTrends(ctx, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := trends[hostID]
+	if len(points) != 2 || points[0].IsRepeated || !points[1].IsRepeated ||
+		points[0].MemPct == nil || *points[0].MemPct != 25 {
+		t.Fatalf("unexpected overview samples: %+v", points)
 	}
 
 	// 4. Disconnect sweep -> disconnected + anomaly preserved + write blocked (409)

@@ -205,6 +205,8 @@ export interface ServerNode {
  * 3. 单机详情子资源 (HostDetailBundle)
  * ========================================================================== */
 
+export type HostTrendPoint = Pick<ProbeSamplePoint, 'at' | 'cpuPct' | 'memPct' | 'isRepeated'>
+
 export interface ProbeSamplePoint {
   at: string
   cpuPct: number | null
@@ -212,6 +214,13 @@ export interface ProbeSamplePoint {
   netRxMbps: number | null
   netTxMbps: number | null
   isRepeated?: boolean
+}
+
+export interface RuntimeIndexItem {
+  hostId: string
+  kind: 'docker' | 'systemd'
+  id: string
+  name: string
 }
 
 export interface SystemdUnit {

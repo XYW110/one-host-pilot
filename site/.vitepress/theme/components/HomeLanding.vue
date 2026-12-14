@@ -8,16 +8,17 @@ import BentoCapabilities from './landing/BentoCapabilities.vue'
 import ThemeCompareSection from './landing/ThemeCompareSection.vue'
 import { useScrollReveal } from './landing/useReveal'
 import sitePkg from '../../../package.json'
+import { demoScenes } from '../../../../src/lib/demoScenes'
 
 const appVersionLabel = `v${sitePkg.version}`
 
-type ScenarioId = 'onboard' | 'ai-disk' | 'compose' | 'dns'
+type ScenarioId = 'search' | 'docker' | 'disk' | 'certificates' | 'ssh'
 type InstallTab = 'docker' | 'source'
 
 const rootRef = ref<HTMLElement | null>(null)
 useScrollReveal(rootRef)
 
-const activeScenario = ref<ScenarioId>('onboard')
+const activeScenario = ref<ScenarioId>('search')
 const activeInstall = ref<InstallTab>('docker')
 
 // Live GitHub Stars (1h localStorage cache, graceful SSR/offline fallback)
@@ -100,95 +101,96 @@ interface ScenarioItem {
 
 const scenarios: ScenarioItem[] = [
   {
-    id: 'onboard',
-    tab: '① 一键接入新 VPS 与 Web SSH',
-    badge: '新机上线 / 约 1 分钟',
-    title: '复制公钥 + 一行探针脚本，马上打开浏览器终端',
-    desc: '新买一台 VPS 后不用在本地反复改 SSH config，在主控面板添加主机即可实时监控并随时用 Web SSH 连上去维护。',
+    id: 'search',
+    tab: '跨机搜索',
+    badge: '全局搜索 · ⌘ K / Ctrl K',
+    title: '搜一次 nginx，分清容器和系统服务',
+    desc: '不用先猜它部署在哪台主机。搜索结果会标明资源类型和主机名，选中后直达目标。',
     steps: [
-      '在「插件与设置」顶栏（或添加主机向导中）点击「复制主控 SSH 公钥」，追加到新 VPS 的 ~/.ssh/authorized_keys',
-      '在「服务器总览」点击添加主机，填入 IP、端口与用户名并测通 SSH 连接',
-      '在 VPS 上运行面板生成的一行探针安装命令（或一键远程安装），十几秒后点开 Web SSH',
+      '在电脑上按 ⌘ K 或 Ctrl K，手机点顶栏放大镜。',
+      '输入 nginx，或加上分组名称，试试「边缘节点 nginx」。',
+      '选择 edge-nginx 打开容器，或选择 nginx.service 查看系统服务。',
     ],
-    codeTitle: '新机接入示例 / hk-edge-01',
-    code: `# 1. 在面板生成并复制的探针安装命令（被管机免开入站端口）
-$ curl -fsSL "http://203.0.113.10:19114/install/probe.sh" | sudo bash -s -- \\
-    --server "http://203.0.113.10:19114" \\
-    --host-id "hk-edge-01" --cred-id "..." --token "..."
-[ohp-probe] 已安装非 root 只读探针 (aarch64)
-[ohp-probe] systemd 服务已启动，每 15s 上报至主控
+    codeTitle: '搜索结果 / nginx',
+    code: `nginx.service       systemd     hk-edge-01
+edge-nginx          Docker      hk-edge-01
 
-# 2. 回到面板打开 Web SSH，直接开始日常维护
-root@hk-edge-01:~# uptime && docker ps -q | wc -l
- 14:22:08 up 18 days,  3:41,  load average: 0.14, 0.19, 0.16
-5`,
+↑ ↓  选择结果     Enter  定位对象
+Esc  关闭搜索`,
   },
   {
-    id: 'ai-disk',
-    tab: '② 让 AI 查磁盘爆满并审批清理',
-    badge: 'AI 排障 / 审批可控',
-    title: '一句话让 AI 定位大文件与悬空镜像，核对后再清理',
-    desc: '主机磁盘告警时直接问右侧 AI 助手。AI 会调用只读工具排查原因并实时直播命令过程，真正清理前弹出审批卡片由你确认。',
+    id: 'docker',
+    tab: '容器日志',
+    badge: 'Docker · AI 草稿',
+    title: '从退出码找到出错的那行日志',
+    desc: '只选需要分析的片段，先预览脱敏结果，再决定要不要发给 AI。',
     steps: [
-      '输入提问：「sg-app-01 的 /data 快满了，帮我找出最大的目录和可清理的 Docker 悬空镜像」',
-      'AI 自动巡检挂载点、大文件 Top 15 与悬空镜像，命令输出实时投屏到右下角悬浮终端',
-      '核对 AI 给出的清理清单后点击「批准执行」，释放空间并自动写入操作记录',
+      '打开已定位的 billing-worker，查看实时日志。',
+      '点「按行选」，选中包含 OOMKilled 的一行，添加到 AI 草稿。',
+      '核对目标和内容后发送。Demo 返回模拟分析，不会重启容器。',
     ],
-    codeTitle: 'AI 排障会话 / sg-app-01（审批写入）',
-    code: `你：帮我查 sg-app-01 上 /data 占用 88% 的原因，列出可安全清理项。
+    codeTitle: 'sg-app-01 / billing-worker',
+    code: `WARN   mem_rss_mb=498  limit_mb=512
+ERROR  fatal runtime: out of memory
+       (OOMKilled, exit code 137)
 
-[巡检] 磁盘与 Docker 空间分析 (sg-app-01 /data)  0.54s
-  目录汇总: 18.4G /data/docker/overlay2 | 6.2G /data/logs/app-2026-09.log
-  悬空镜像: 11 个可回收镜像，共 7.8 GB（journalctl 日志 1.4 GB）
-
-[等待审批] docker image prune -f && truncate -s 0 /data/logs/app-2026-09.log
-  → 经你点击「批准执行」后运行，释放 14.0 GB 空间`,
+137 只说明进程被终止。结合 OOMKilled，
+再核对批处理峰值和容器内存上限。`,
   },
   {
-    id: 'compose',
-    tab: '③ 改 Docker Compose 预览 Diff 自动校验',
-    badge: '容器运维 / 带回滚',
-    title: '在线改 Compose 先看 Diff、自动备份并校验语法',
-    desc: '调整内存限制、环境变量或镜像版本时不用翻终端敲 vim，面板自带 Diff 预览、自动备份和 docker compose config 校验。',
+    id: 'disk',
+    tab: '磁盘排查',
+    badge: '监控 · 挂载点',
+    title: '磁盘快满了，先看是空间还是 Inode',
+    desc: '直接打开 /data 的真实挂载点，避免把重复挂载和缺测数据算进判断。',
     steps: [
-      '进入主机 Docker 页面，按 Compose 项目展开并打开 docker-compose.yml 编辑器',
-      '修改配置后先对比逐行 Diff，保存前自动备份旧版本并执行语法校验',
-      '确认无误后应用更新；如果新配置启动失败，直接从备份记录一键回滚',
+      '在主机详情查看采样时间，确认不是旧样本。',
+      '对照空间、Inode 使用率与剩余容量。',
+      '点挂载点的 AI 排查入口，检查草稿中的数字后再发送。',
     ],
-    codeTitle: 'docker-compose.yml / Diff 预览与校验',
-    code: `--- /srv/billing/docker-compose.yml (backup .20261204-2055)
-+++ /srv/billing/docker-compose.yml (pending)
-@@ -12,4 +12,5 @@
-   billing-worker:
--    image: ghcr.io/acme/billing:1.4.2
--    mem_limit: 512m
-+    image: ghcr.io/acme/billing:1.4.3
-+    mem_limit: 1024m
-+    restart: unless-stopped
+    codeTitle: 'sg-app-01 / 监控与磁盘',
+    code: `挂载点    /data
+容量      200 GB
+使用率    88.4%
+可用      23.2 GB
 
-✓ docker compose config 校验通过，已自动备份原文件`,
+排查建议：先确认归档和临时导出是否持续增长。`,
   },
   {
-    id: 'dns',
-    tab: '④ 改多云 DNS 并直跳主机站点',
-    badge: '多云 DNS / 站点联动',
-    title: '多云解析与小黄云一眼看清，直跳主机站点',
-    desc: '把 Cloudflare、阿里云、腾讯云与 DNSPod 的多账号域名收在一起管理，切完解析或小黄云代理后，直接点进对应的 Nginx / 1Panel 站点完成配置与重载。',
+    id: 'certificates',
+    tab: '证书续期',
+    badge: 'DNS-01 · 自动证书',
+    title: '区分签发失败和证书待补发',
+    desc: '控制面拿到了新证书，不等于所有站点都已用上。对比签发状态和部署目标，确定下一步。',
     steps: [
-      '在「域名资产」绑定多个 Cloudflare / 阿里云 / 腾讯云 / DNSPod 账号，统一查看全部解析记录与 SSL 证书到期时间',
-      '界面自动标出 Cloudflare CDN 代理状态与源站 IP 暴露提醒，支持在线改记录或一键切换小黄云',
-      '点击域名关联的主机站点，直接跳到该主机的站点管理页面；本机 Nginx 改完自动跑 nginx -t 再重载',
+      '打开「需关注」，找出签发失败和待补发的证书。',
+      '进入「详情 / 下发」，查看证书有效期、目标和运行记录。',
+      '签发失败时可准备 AI 排查草稿；主机断联时先恢复连接。',
     ],
-    codeTitle: '域名资产 → 主机站点联动',
-    code: `[Cloudflare / 账号 A]
-  api.demo-ops.dev    A     203.0.113.10   ☁ 小黄云已代理   TLS 剩余 78 天
-  img.demo-ops.dev    A     203.0.113.10   ⚠ 仅 DNS（暴露源站 IP）→ [开启代理]
+    codeTitle: '自动证书 / 需关注',
+    code: `*.ops-demo.dev
+  已签发        4 / 5 个目标已同步
+  待补发        tokyo-db-01 断联
 
-[阿里云 / 腾讯云 / DNSPod / 账号 B]
-  app.cloud-site.cn   CNAME edge.demo.dev  TTL 600          TLS 剩余 54 天
+edge-lab.demo-cloud.io
+  签发失败      当前证书剩余 19 天`,
+  },
+  {
+    id: 'ssh',
+    tab: '手机终端',
+    badge: 'Web SSH · 移动端',
+    title: '手机也能用方向键和 Tab 补全',
+    desc: '进入终端后，底部导航让位给终端操作区。在线演示使用浏览器内的模拟终端，不会连接真实服务器。',
+    steps: [
+      '进入 hk-edge-01 的 SSH 终端，点击「连接终端」。',
+      '输入 help 查看演示支持的命令。',
+      '在手机上试试 Esc、Tab、方向键和 Ctrl 组合键。',
+    ],
+    codeTitle: 'hk-edge-01 / 模拟终端',
+    code: `$ help
 
-→ 点击 api.demo-ops.dev 跳转至 hk-edge-01 / 主机站点：
-  $ nginx -t && systemctl reload nginx   ✓ 校验通过并已平滑重载`,
+Esc       Tab       Ctrl+C      Ctrl+L
+←         ↑         ↓           →`,
   },
 ]
 
@@ -224,7 +226,7 @@ const guideCards = [
 ]
 
 onMounted(() => {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) return
 
   try {
     const raw = window.localStorage.getItem(GH_STARS_CACHE_KEY)
@@ -307,19 +309,19 @@ onUnmounted(() => {
           data-reveal-delay="0"
         >
           <span class="lp-status-indicator" />
-          <span>支持 Claude、DeepSeek、OpenAI 与 Ollama / AGPL-3.0 开源自托管</span>
+          <span>开源自托管 · 支持多模型 AI 排查</span>
           <svg class="lp-ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M5 12h14m-6-6 6 6-6 6" />
           </svg>
         </a>
 
         <h1 class="lp-hero-title" data-reveal="hero" data-reveal-delay="60">
-          一台主控，管好你所有的<br />
+          一台主控，管好多台<br />
           <span class="lp-hero-emphasis">Linux 服务器</span>
         </h1>
 
         <p class="lp-hero-sub" data-reveal="hero" data-reveal-delay="120">
-          轻量开源的自托管运维面板。一个网页管好所有 VPS：实时监控、浏览器 Web SSH、Docker Compose 可视化编辑与多云 DNS，并内置每步可审批的多模型 AI 排障助手。
+          跨主机查容器、看趋势、管证书。用手机打开 Web SSH，从告警直达日志，选中出错的那一行交给 AI 排查。
         </p>
 
         <div class="lp-hero-actions" data-reveal="hero" data-reveal-delay="170">
@@ -332,7 +334,7 @@ onUnmounted(() => {
 
           <a class="lp-btn lp-btn-demo" :href="withBase('/demo/')" target="_self">
             <span class="lp-demo-dot" />
-            <span>在线体验互动 Demo</span>
+            <span>体验在线 Demo</span>
           </a>
 
           <a
@@ -418,7 +420,7 @@ onUnmounted(() => {
               />
             </svg>
             <span v-if="ghStars !== null && ghStars > 0" class="lp-meta-num">{{ formattedStars }} Stars</span>
-            <span v-else>开源自托管</span>
+            <span v-else>GitHub</span>
           </a>
 
           <span class="lp-meta-sep" aria-hidden="true">/</span>
@@ -444,8 +446,8 @@ onUnmounted(() => {
       <div class="lp-container">
         <div class="lp-sec-header" data-reveal="up" data-reveal-delay="0">
           <span class="lp-eyebrow">REAL WORKFLOWS</span>
-          <h2>真实运维场景示例</h2>
-          <p>切换下方 4 个常见场景，直接看日常用 OH Pilot 处理线上任务有多顺手。</p>
+          <h2>选一个场景，直接在 Demo 里试</h2>
+          <p>使用模拟数据，无需登录，不连接真实主机或模型。</p>
         </div>
 
         <div
@@ -480,6 +482,9 @@ onUnmounted(() => {
                 <span>{{ step }}</span>
               </li>
             </ol>
+            <a class="lp-btn lp-btn-primary lp-scene-link" :href="withBase('/demo/#' + demoScenes[currentScenario.id].path)" target="_self">
+              体验{{ demoScenes[currentScenario.id].label }} <span aria-hidden="true">→</span>
+            </a>
           </div>
 
           <div class="lp-scenario-panel">
@@ -967,6 +972,7 @@ a.lp-meta-pill:hover {
 }
 
 .lp-ftab {
+  min-height: 42px;
   padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid var(--lp-border);
@@ -989,9 +995,11 @@ a.lp-meta-pill:hover {
   color: var(--lp-btn-primary-fg);
 }
 
+.lp-scene-link { margin-top: 8px; }
+
 .lp-scenario-box {
   display: grid;
-  grid-template-columns: 1.02fr 0.98fr;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, .98fr);
   gap: 20px;
   padding: 24px;
   border-radius: 12px;
@@ -1382,7 +1390,27 @@ a.lp-meta-pill:hover {
   }
 
   .lp-hero {
-    padding: 48px 0 60px;
+    padding: 28px 0 44px;
+  }
+
+  .lp-hero-title {
+    font-size: clamp(28px, 9.2vw, 44px);
+    margin-top: 18px;
+    text-wrap: balance;
+  }
+
+  .lp-hero-sub { margin-top: 14px; font-size: 15px; text-wrap: pretty; }
+  .lp-hero-actions { margin-top: 20px; gap: 8px; }
+  .lp-hero-actions .lp-btn { padding-inline: 12px; min-height: 44px; font-size: 13px; }
+  .lp-hero-actions .lp-btn-ghost { display: none; }
+  .lp-hero-meta { margin-top: 10px; }
+  .lp-hero-meta .lp-meta-static { display: none; }
+  .lp-scenario-panel { min-width: 0; }
+  .lp-scenario-box { grid-template-columns: minmax(0, 1fr); }
+  .lp-flow-tabs { gap: 6px; }
+  .lp-ftab { padding: 5px 10px; }
+  .lp-hero .lp-cmd-pill {
+    margin-top: 14px;
   }
 
   .lp-section {

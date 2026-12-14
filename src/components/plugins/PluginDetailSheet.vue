@@ -5,9 +5,7 @@ import {
   Activity,
   ArrowUpRight,
   Boxes,
-  CheckCircle2,
   Compass,
-  Info,
   LayoutGrid,
   Palette,
   Play,
@@ -15,11 +13,11 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
-  Tag,
   Wrench,
 } from 'lucide-vue-next'
 import { InkCard } from '@/components/looseleaf'
-import { Badge, Button, Sheet, Switch } from '@/components/ui'
+import { Badge, Button, Sheet } from '@/components/ui'
+import PluginToggle from './PluginToggle.vue'
 import type { PluginWithState } from '@/stores/plugins'
 import type { PluginId, PluginScope } from '@/types/domain'
 
@@ -27,10 +25,10 @@ const props = withDefaults(
   defineProps<{
     open: boolean
     plugin: PluginWithState | null
-    saving?: boolean
+    resetting?: boolean
   }>(),
   {
-    saving: false,
+    resetting: false,
   },
 )
 
@@ -46,7 +44,6 @@ interface ContributionGroup {
   label: string
   icon: Component
   items: string[]
-  mono?: boolean
 }
 
 const RUNTIME_PROVIDER_LABELS: Record<string, string> = {
@@ -159,7 +156,13 @@ const contributionGroups = computed<ContributionGroup[]>(() => {
   return groups
 })
 
-const canOpenGlobalSettings = computed(() => Boolean(props.plugin?.hasGlobalSettings))
+const configHint = computed(() => {
+  if (props.plugin?.scope === 'host') return '启用后，选择目标主机，在「主机设置」或对应页签中单独配置。'
+  if (props.plugin?.id === 'domains' || props.plugin?.id === 'certificates') {
+    return '域名资产与自动证书共用 DNS 账号池。修改账号会影响引用该账号的配置。'
+  }
+  return ''
+})
 
 function handleToggle(next: boolean) {
   if (!props.plugin || props.plugin.toggleable === false) return
@@ -183,279 +186,84 @@ function handleGoHosts() {
     side="right"
     size="md"
     :title="plugin?.name ?? '插件详情'"
-    :description="plugin?.shortDesc"
+    class="[&_button:not([role=switch])]:min-h-[42px] [&_button:not([role=switch])]:min-w-[42px]"
     @update:open="emit('update:open', $event)"
   >
     <template v-if="plugin" #header>
       <div class="flex min-w-0 items-start gap-3">
-        <span
-          class="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors"
-          :class="
-            plugin.enabled
-              ? plugin.iconTileClass
-              : 'border-border bg-muted/70 text-ink-faint'
-          "
-          aria-hidden="true"
-        >
-          <component :is="plugin.icon" class="h-5 w-5" />
+        <span class="grid size-[40px] shrink-0 place-items-center rounded-lg border" :class="plugin.iconTileClass" aria-hidden="true">
+          <component :is="plugin.icon" :size="20" />
         </span>
-
-        <div class="min-w-0 flex-1 space-y-1">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <DialogTitle class="font-hand truncate text-[15px] font-semibold leading-snug text-ink">
-              {{ plugin.name }}
-            </DialogTitle>
-            <Badge variant="secondary" size="xs" mono>
-              {{ plugin.id }}
-            </Badge>
-          </div>
-          <DialogDescription class="font-mono-num flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
-            <span>v{{ plugin.version || '1.0.0' }}</span>
-            <span class="text-ink-faint">·</span>
-            <span>{{ plugin.author || 'OH Pilot Core' }}</span>
-            <span class="text-ink-faint">·</span>
-            <span>{{ plugin.categoryLabel }}</span>
+        <div class="min-w-0 space-y-1">
+          <DialogTitle class="font-hand text-[16px] font-semibold leading-snug text-ink">
+            {{ plugin.name }}
+          </DialogTitle>
+          <DialogDescription class="flex flex-wrap items-center gap-x-2 text-[13px] text-ink-muted">
+            <span class="font-mono-num">{{ plugin.id }}</span>
+            <span v-if="plugin.version">v{{ plugin.version }}</span>
+            <span v-if="plugin.author">{{ plugin.author }}</span>
           </DialogDescription>
         </div>
       </div>
     </template>
 
-    <div v-if="plugin" class="min-w-0 space-y-4 text-xs">
-      <!-- 运行状态与快捷开关 -->
-      <InkCard
-        :seed="`plugin-detail-status:${plugin.id}`"
-        density="crisp"
-        padding="sm"
-        :status="plugin.enabled ? 'ok' : 'muted'"
-      >
-        <div class="space-y-2.5">
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0 space-y-0.5">
-              <div class="flex items-center gap-2">
-                <span
-                  class="inline-block h-2 w-2 shrink-0 rounded-full"
-                  :class="plugin.enabled ? 'bg-status-ok' : 'bg-ink-faint'"
-                  aria-hidden="true"
-                />
-                <span class="text-[13px] font-semibold text-ink">
-                  {{ plugin.enabled ? '已启用' : '未启用' }}
-                </span>
-                <span v-if="saving" class="text-[11px] text-ink-muted">
-                  正在保存…
-                </span>
-              </div>
-              <p class="text-[11px] text-ink-muted">
-                {{
-                  plugin.toggleable === false
-                    ? '系统内置核心功能，默认常驻运行。'
-                    : plugin.enabled
-                      ? '相关界面入口与后端能力已激活，可随时停用。'
-                      : '当前已停用，界面入口已隐藏，相关操作已暂停。'
-                }}
-              </p>
-            </div>
-
-            <Switch
-              v-if="plugin.toggleable !== false"
-              :model-value="plugin.enabled"
-              :disabled="saving"
-              :aria-label="`切换 ${plugin.name}`"
-              @update:model-value="handleToggle"
-            />
-          </div>
-
-          <div class="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
-            <Badge v-if="originMeta" :variant="originMeta.variant" size="xs">
-              {{ originMeta.label }}
-            </Badge>
-            <Badge :variant="scopeMeta.variant" size="xs">
-              {{ scopeMeta.label }}
-            </Badge>
-            <Badge variant="secondary" size="xs">
-              分类 · {{ plugin.categoryLabel }}
-            </Badge>
-            <Badge variant="muted" size="xs">
-              {{ plugin.defaultEnabled ? '默认开启' : '默认关闭' }}
-            </Badge>
+    <div v-if="plugin" class="min-w-0 space-y-4 text-[13px] leading-relaxed text-ink-2">
+      <InkCard :seed="`plugin-detail-status:${plugin.id}`" density="crisp" padding="sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5">
+          <PluginToggle :plugin="plugin" :resetting="resetting" @change="handleToggle" />
+          <span class="text-ink-muted">{{ plugin.defaultEnabled ? '默认开启' : '默认关闭' }}</span>
+        </div>
+        <div class="mt-3 flex gap-2">
+          <ShieldCheck :size="16" class="mt-0.5 shrink-0 text-marker" aria-hidden="true" />
+          <div>
+            <h3 class="font-semibold text-ink">停用影响</h3>
+            <p class="mt-1">{{ plugin.disableImpactNote }}</p>
           </div>
         </div>
       </InkCard>
 
-      <!-- 插件完整说明 -->
       <section class="space-y-2">
-        <h3 class="text-[11.5px] font-semibold tracking-wide text-ink">
-          功能简介
-        </h3>
-        <p class="leading-relaxed text-ink-2">
-          {{ plugin.longDesc || plugin.shortDesc }}
-        </p>
-
-        <div v-if="plugin.tags?.length" class="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <span
-            v-for="tag in plugin.tags"
-            :key="tag"
-            class="inline-flex items-center gap-1 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] text-ink-muted"
-          >
-            <Tag class="h-2.5 w-2.5 opacity-70" />
-            <span>{{ tag }}</span>
-          </span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <Badge :variant="scopeMeta.variant">{{ scopeMeta.label }}</Badge>
+          <Badge v-if="originMeta" :variant="originMeta.variant">{{ originMeta.label }}</Badge>
+          <Badge variant="secondary">{{ plugin.categoryLabel }}</Badge>
         </div>
+        <p>{{ plugin.longDesc || plugin.shortDesc }}</p>
+        <p v-if="configHint" class="text-ink-muted">{{ configHint }}</p>
       </section>
 
-      <!-- 配置入口 / 作用域指引 -->
-      <section class="space-y-2">
-        <h3 class="text-[11.5px] font-semibold tracking-wide text-ink">
-          配置方式
-        </h3>
-
-        <!-- 全局配置插件（如 domains） -->
-        <div
-          v-if="canOpenGlobalSettings"
-          class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/25 p-3"
-        >
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-ink">
-              <Settings2 class="h-3.5 w-3.5 text-[var(--ll-marker)]" />
-              <span>全局加密配置</span>
-            </div>
-            <p class="text-[11px] leading-relaxed text-ink-muted">
-              集中维护凭据与多账号参数，保存后自动同步至受管资产。
-              <span v-if="!plugin.enabled">当前插件未启用，配置仍可安全保留。</span>
-            </p>
-          </div>
-          <Button size="xs" variant="default" @click="handleOpenSettings">
-            <Settings2 class="h-3 w-3" />
-            <span>打开配置</span>
-          </Button>
-        </div>
-
-        <!-- 按主机配置插件（如 bt-panel） -->
-        <div
-          v-else-if="plugin.scope === 'host'"
-          class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/25 p-3"
-        >
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-ink">
-              <Server class="h-3.5 w-3.5 text-[var(--ll-marker)]" />
-              <span>按主机独立配置</span>
-            </div>
-            <p class="text-[11px] leading-relaxed text-ink-muted">
-              每台受管主机拥有独立的接入参数与绑定状态。请前往「服务器总览 → 目标主机 → 主机设置」或对应主机页签完成配置。
-            </p>
-          </div>
-          <Button size="xs" variant="outline" @click="handleGoHosts">
-            <span>前往主机列表</span>
-            <ArrowUpRight class="h-3 w-3" />
-          </Button>
-        </div>
-
-        <!-- 免配置插件 -->
-        <div
-          v-else
-          class="flex items-start gap-2 rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5 text-[11px] leading-relaxed text-ink-muted"
-        >
-          <CheckCircle2 class="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-ok" />
-          <span>开箱即用，无需额外配置参数；启用后自动复用主控探针采集与 SSH 鉴权通道。</span>
-        </div>
-      </section>
-
-      <!-- 扩展点贡献 (contributes) -->
-      <section v-if="contributionGroups.length > 0" class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="text-[11.5px] font-semibold tracking-wide text-ink">
-            能力扩展点
-          </h3>
-          <span class="font-mono-num text-[10.5px] text-ink-faint">
-            {{ contributionGroups.length }} 类扩展
-          </span>
-        </div>
-
-        <div class="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3">
-          <div
-            v-for="group in contributionGroups"
-            :key="group.key"
-            class="space-y-1.5"
-          >
-            <div class="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-              <component :is="group.icon" class="h-3 w-3 shrink-0" />
-              <span>{{ group.label }}</span>
-            </div>
-            <div class="flex flex-wrap gap-1.5 pl-4">
-              <Badge
-                v-for="item in group.items"
-                :key="item"
-                variant="outline"
-                size="xs"
-                :mono="group.mono"
-              >
-                {{ item }}
-              </Badge>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 前置条件 -->
-      <section v-if="plugin.prerequisites?.length" class="space-y-2">
-        <h3 class="text-[11.5px] font-semibold tracking-wide text-ink">
-          使用前提
-        </h3>
-        <ul class="space-y-1.5 rounded-lg border border-border/80 bg-card p-3">
-          <li
-            v-for="(item, idx) in plugin.prerequisites"
-            :key="idx"
-            class="flex items-start gap-2 text-[11.5px] leading-relaxed text-ink-2"
-          >
-            <Info class="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ll-marker)]" />
-            <span>{{ item }}</span>
-          </li>
+      <section v-if="plugin.prerequisites?.length" class="space-y-1">
+        <h3 class="text-[14px] font-semibold text-ink">使用前提</h3>
+        <ul class="list-disc space-y-1 pl-5">
+          <li v-for="item in plugin.prerequisites" :key="item">{{ item }}</li>
         </ul>
       </section>
 
-      <!-- 停用影响与安全承诺 -->
-      <section class="space-y-2">
-        <h3 class="text-[11.5px] font-semibold tracking-wide text-ink">
-          停用影响说明
-        </h3>
-        <div class="flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 p-3">
-          <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-[var(--ll-marker)]" />
-          <div class="min-w-0 space-y-1">
-            <p class="text-[11.5px] font-medium leading-relaxed text-ink">
-              {{ plugin.disableImpactNote }}
-            </p>
-            <p class="text-[11px] leading-relaxed text-ink-muted">
-              停用后仅隐藏界面入口并禁用相关操作，不会删除历史数据或影响主机上的服务。
-            </p>
+      <details v-if="contributionGroups.length || plugin.tags?.length" :key="plugin.id" class="border-t border-border">
+        <summary class="min-h-[44px] cursor-pointer py-3 font-medium text-ink">能力扩展点与标签</summary>
+        <dl class="space-y-2.5">
+          <div v-for="group in contributionGroups" :key="group.key" class="flex flex-wrap gap-2">
+            <dt class="inline-flex min-w-[120px] items-center gap-2 text-ink-muted">
+              <component :is="group.icon" :size="14" />{{ group.label }}
+            </dt>
+            <dd class="break-words">{{ group.items.join('、') }}</dd>
           </div>
-        </div>
-      </section>
+          <div v-if="plugin.tags?.length" class="flex flex-wrap gap-1.5">
+            <Badge v-for="tag in plugin.tags" :key="tag" variant="outline">{{ tag }}</Badge>
+          </div>
+        </dl>
+      </details>
     </div>
 
     <template v-if="plugin" #footer>
-      <div class="flex flex-wrap items-center justify-end gap-2">
-        <div class="flex items-center gap-1.5">
-          <Button size="xs" variant="ghost" @click="emit('update:open', false)">
-            关闭
-          </Button>
-          <Button
-            v-if="canOpenGlobalSettings"
-            size="xs"
-            variant="default"
-            @click="handleOpenSettings"
-          >
-            <Settings2 class="h-3 w-3" />
-            <span>打开配置</span>
-          </Button>
-          <Button
-            v-else-if="plugin.scope === 'host'"
-            size="xs"
-            variant="outline"
-            @click="handleGoHosts"
-          >
-            <Server class="h-3 w-3" />
-            <span>按主机配置</span>
-          </Button>
-        </div>
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" @click="emit('update:open', false)">关闭</Button>
+        <Button v-if="plugin.hasGlobalSettings" variant="default" @click="handleOpenSettings">
+          <Settings2 :size="15" />打开全局配置
+        </Button>
+        <Button v-else-if="plugin.scope === 'host'" @click="handleGoHosts">
+          <Server :size="15" />前往主机列表<ArrowUpRight :size="14" />
+        </Button>
       </div>
     </template>
   </Sheet>

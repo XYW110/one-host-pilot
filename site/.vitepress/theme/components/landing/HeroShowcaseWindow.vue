@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { withBase } from 'vitepress'
+import { demoScenes } from '../../../../../src/lib/demoScenes'
 import { observeActive, prefersReducedMotion } from './useTicker'
 
-type PreviewTab = 'overview' | 'claude' | 'ssh' | 'topology'
 type ApprovalState = 'pending' | 'approved' | 'rejected'
 type ClaudePhase = 'idle' | 'prompt' | 'thinking' | 'inspecting' | 'ready'
 type TopoPath = 'api' | 'app'
@@ -35,76 +35,31 @@ const rootRef = ref<HTMLElement | null>(null)
 const pipPreRef = ref<HTMLElement | null>(null)
 const sshPreRef = ref<HTMLElement | null>(null)
 
-const activePreview = ref<PreviewTab>('overview')
 const isActive = ref(false)
 const reducedMotion = ref(false)
 const isPaused = computed(() => !isActive.value || reducedMotion.value)
 
-// ==================== TAB 1: OVERVIEW LIVE TELEMETRY ====================
-interface HostMetrics {
-  hkCpu: number
-  hkRam: number
-  sgCpu: number
-  sgRam: number
-  tokyoCpu: number
-  tokyoRam: number
-}
-
-// Curated gentle telemetry frames within realistic ranges:
-// hk-edge-01 CPU 16–22%, sg-app-01 CPU 31–38%, tokyo-db-01 CPU 10–15%
-const OVERVIEW_FRAMES: HostMetrics[] = [
-  { hkCpu: 18, hkRam: 42, sgCpu: 34, sgRam: 61, tokyoCpu: 12, tokyoRam: 58 },
-  { hkCpu: 21, hkRam: 43, sgCpu: 37, sgRam: 63, tokyoCpu: 14, tokyoRam: 59 },
-  { hkCpu: 17, hkRam: 41, sgCpu: 32, sgRam: 60, tokyoCpu: 11, tokyoRam: 57 },
-  { hkCpu: 22, hkRam: 44, sgCpu: 38, sgRam: 64, tokyoCpu: 15, tokyoRam: 60 },
-  { hkCpu: 16, hkRam: 40, sgCpu: 31, sgRam: 59, tokyoCpu: 10, tokyoRam: 56 },
-  { hkCpu: 19, hkRam: 42, sgCpu: 35, sgRam: 62, tokyoCpu: 13, tokyoRam: 58 },
-]
-
-const hostMetrics = ref<HostMetrics>({ ...OVERVIEW_FRAMES[0] })
-const probeSyncFlash = ref(false)
-let overviewFrameIdx = 0
-let overviewIntervalId: number | null = null
-let probeFlashTimerId: number | null = null
-
-function stopOverviewLoop(): void {
-  if (overviewIntervalId !== null && typeof window !== 'undefined') {
-    window.clearInterval(overviewIntervalId)
-    overviewIntervalId = null
+// Keep links aligned with the actual static demo routes. Screenshots use only demo data.
+const previews = [
+  { id: 'overview', title: '主机总览', scene: 'overview' },
+  { id: 'search', title: '全局搜索', scene: 'search' },
+  { id: 'certificates', title: '自动证书', scene: 'certificates' },
+  { id: 'claude', title: 'AI 排查', scene: 'docker' },
+  { id: 'ssh', title: 'Web SSH', scene: 'ssh' },
+  { id: 'topology', title: 'DNS 拓扑', scene: 'dns' },
+] as const
+type PreviewTab = typeof previews[number]['id']
+const activePreview = ref<PreviewTab>('overview')
+const currentScene = computed(() => demoScenes[previews.find(p => p.id === activePreview.value)!.scene])
+const demoHref = computed(() => withBase('/demo/#' + currentScene.value.path))
+const screenshot = computed(() => {
+  switch (activePreview.value) {
+    case 'overview': return { name: 'geist', alt: '主机分组、CPU 和内存趋势、断联快照与告警直达' }
+    case 'search': return { name: 'search', alt: '搜索 nginx，区分 Docker 容器和 systemd 服务' }
+    case 'certificates': return { name: 'certificates', alt: '筛选需关注的证书，区分续期失败和下发状态' }
+    default: return null
   }
-  if (probeFlashTimerId !== null && typeof window !== 'undefined') {
-    window.clearTimeout(probeFlashTimerId)
-    probeFlashTimerId = null
-  }
-  probeSyncFlash.value = false
-}
-
-function startOverviewLoop(): void {
-  stopOverviewLoop()
-  if (
-    typeof window === 'undefined' ||
-    !isActive.value ||
-    reducedMotion.value ||
-    activePreview.value !== 'overview'
-  ) {
-    return
-  }
-
-  overviewIntervalId = window.setInterval(() => {
-    if (!isActive.value || reducedMotion.value || activePreview.value !== 'overview') {
-      stopOverviewLoop()
-      return
-    }
-    overviewFrameIdx = (overviewFrameIdx + 1) % OVERVIEW_FRAMES.length
-    hostMetrics.value = { ...OVERVIEW_FRAMES[overviewFrameIdx] }
-    probeSyncFlash.value = true
-    if (probeFlashTimerId !== null) window.clearTimeout(probeFlashTimerId)
-    probeFlashTimerId = window.setTimeout(() => {
-      probeFlashTimerId = null
-      probeSyncFlash.value = false
-    }, 620)
-  }, 2400)
-}
+})
 
 // ==================== TAB 2: AI ASSISTANT + LIVE PIP TERMINAL ====================
 const approvalState = ref<ApprovalState>('pending')
@@ -614,25 +569,13 @@ function selectTab(tab: PreviewTab): void {
   activePreview.value = tab
 }
 
-function jumpToClaudeDiagnosis(): void {
-  approvalState.value = 'pending'
-  if (activePreview.value === 'claude') {
-    startClaudePlayback()
-  } else {
-    activePreview.value = 'claude'
-  }
-}
-
 watch(activePreview, (tab) => {
-  stopOverviewLoop()
   clearClaudeTimers()
   clearSshTimers()
   stopSshRttLoop()
   hoveredPath.value = null
 
-  if (tab === 'overview') {
-    startOverviewLoop()
-  } else if (tab === 'claude') {
+  if (tab === 'claude') {
     startClaudePlayback()
   } else if (tab === 'ssh') {
     startSshPlayback()
@@ -648,7 +591,6 @@ function handleVisibilityChange(active: boolean): void {
 
   if (!active) {
     // Pause all periodic timers and in-flight scripted animations while off-screen/hidden
-    stopOverviewLoop()
     stopSshRttLoop()
     if (claudeTimers.size > 0) {
       clearClaudeTimers()
@@ -662,9 +604,7 @@ function handleVisibilityChange(active: boolean): void {
   }
 
   // Resume cleanly when visible again
-  if (activePreview.value === 'overview') {
-    startOverviewLoop()
-  } else if (activePreview.value === 'claude' && claudePlaybackInterrupted) {
+  if (activePreview.value === 'claude' && claudePlaybackInterrupted) {
     if (approvalState.value === 'approved') {
       pipLines.value = [
         ...CLAUDE_INSPECT_SCRIPT.map((item) => item.line),
@@ -692,12 +632,10 @@ onMounted(() => {
     const onMotionChange = (ev: MediaQueryListEvent) => {
       reducedMotion.value = ev.matches
       if (reducedMotion.value) {
-        stopOverviewLoop()
         stopSshRttLoop()
         if (activePreview.value === 'claude') setClaudeCompletedState()
         if (activePreview.value === 'ssh') setSshCompletedState()
       } else if (isActive.value) {
-        if (activePreview.value === 'overview') startOverviewLoop()
         if (activePreview.value === 'ssh') startSshRttLoop()
       }
     }
@@ -716,7 +654,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  stopOverviewLoop()
   clearClaudeTimers()
   clearSshTimers()
   stopSshRttLoop()
@@ -742,245 +679,30 @@ onUnmounted(() => {
           <span />
         </div>
 
-        <div class="lp-preview-tabs" role="tablist" aria-label="产品界面预览">
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activePreview === 'overview'"
-            class="lp-ptab"
-            :class="{ active: activePreview === 'overview' }"
-            @click="selectTab('overview')"
-          >
-            服务器总览
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activePreview === 'claude'"
-            class="lp-ptab"
-            :class="{ active: activePreview === 'claude' }"
-            @click="selectTab('claude')"
-          >
-            AI 助手 + 终端直播
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activePreview === 'ssh'"
-            class="lp-ptab"
-            :class="{ active: activePreview === 'ssh' }"
-            @click="selectTab('ssh')"
-          >
-            Web SSH
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activePreview === 'topology'"
-            class="lp-ptab"
-            :class="{ active: activePreview === 'topology' }"
-            @click="selectTab('topology')"
-          >
-            DNS 与服务拓扑
+        <div class="lp-preview-tabs" role="group" aria-label="产品界面预览">
+          <button v-for="item in previews" :key="item.id" type="button" class="lp-ptab"
+            :aria-pressed="activePreview === item.id" :class="{ active: activePreview === item.id }"
+            @click="selectTab(item.id)">
+            {{ item.title }}
           </button>
         </div>
 
         <div class="lp-window-meta">
-          <span class="lp-probe-sync" :class="{ pulse: probeSyncFlash }">
-            <i class="lp-sync-dot" aria-hidden="true" />
-            <span>15s 探针同步</span>
-          </span>
-          <span class="lp-window-addr">ops.example.com</span>
+          <span class="lp-probe-sync"><i class="lp-sync-dot" aria-hidden="true" />模拟数据</span>
         </div>
       </div>
 
       <!-- Window Body -->
-      <div class="lp-window-body">
+      <div class="lp-window-body" :class="{ 'is-capture': screenshot }">
         <Transition name="lp-tab-fade" mode="out-in">
-          <!-- TAB 1: SERVERS OVERVIEW -->
-          <div v-if="activePreview === 'overview'" key="overview" class="lp-mock-shell">
-            <aside class="lp-mock-sidebar">
-              <div class="lp-mock-brand">
-                <span class="lp-mock-logo-mark" aria-hidden="true">
-                  <svg viewBox="14 13 100 100" fill="none">
-                    <path
-                      d="M64 18L99.8 38.7L81.6 49.2L64 39L46.4 49.2L28.2 38.7Z"
-                      fill="currentColor"
-                    />
-                    <path
-                      d="M24.2 45.6L42.3 56.1V76.5L60 86.7V107.7L24.2 87Z"
-                      fill="currentColor"
-                      fill-opacity="0.68"
-                    />
-                    <path
-                      d="M103.8 45.6V87L68 107.7V86.7L85.7 76.5V56.1Z"
-                      fill="currentColor"
-                      fill-opacity="0.4"
-                    />
-                    <path
-                      d="M64 46.5C64 56.5 71.5 64 81.5 64C71.5 64 64 71.5 64 81.5C64 71.5 56.5 64 46.5 64C56.5 64 64 56.5 64 46.5Z"
-                      fill="currentColor"
-                    />
-                  </svg>
-                </span>
-                <span>OH Pilot</span>
-              </div>
-              <div class="lp-mock-nav">
-                <div class="lp-mock-nav-item active">服务器总览</div>
-                <button type="button" class="lp-mock-nav-item" @click="selectTab('topology')">
-                  服务总览
-                </button>
-                <button type="button" class="lp-mock-nav-item" @click="selectTab('topology')">
-                  域名资产
-                </button>
-                <div class="lp-mock-nav-item">插件与设置</div>
-              </div>
-              <button
-                type="button"
-                class="lp-mock-claude-btn"
-                @click="selectTab('claude')"
-              >
-                <span class="lp-spark" />
-                <span>AI 助手</span>
-                <span class="lp-mini-tag">多模型</span>
-              </button>
-            </aside>
-
-            <div class="lp-mock-main">
-              <div class="lp-mock-kpi-bar">
-                <div class="lp-kpi">
-                  <span class="lp-kpi-label">纳管主机</span>
-                  <span class="lp-kpi-val">3<small>/3 在线</small></span>
-                </div>
-                <div class="lp-kpi">
-                  <span class="lp-kpi-label">运行容器</span>
-                  <span class="lp-kpi-val">14<small> Docker</small></span>
-                </div>
-                <div class="lp-kpi">
-                  <span class="lp-kpi-label">待处理告警</span>
-                  <span class="lp-kpi-val text-amber">1<small> 容器退出</small></span>
-                </div>
-                <div class="lp-kpi">
-                  <span class="lp-kpi-label">托管域名</span>
-                  <span class="lp-kpi-val text-green">6<small> CF / 阿里云</small></span>
-                </div>
-              </div>
-
-              <div class="lp-host-cards">
-                <!-- Host 1 -->
-                <div class="lp-host-card">
-                  <div class="lp-hc-top">
-                    <div class="lp-hc-name">
-                      <span class="lp-status-dot green" />
-                      <strong>hk-edge-01</strong>
-                    </div>
-                    <span class="lp-hc-tier tier-full">全授权</span>
-                  </div>
-                  <div class="lp-hc-meta">203.0.113.10 / Ubuntu 24.04 / aarch64</div>
-                  <div class="lp-meters">
-                    <div class="lp-meter">
-                      <span>CPU</span>
-                      <div class="lp-bar"><i :style="{ width: hostMetrics.hkCpu + '%' }" /></div>
-                      <b>{{ hostMetrics.hkCpu }}%</b>
-                    </div>
-                    <div class="lp-meter">
-                      <span>内存</span>
-                      <div class="lp-bar"><i :style="{ width: hostMetrics.hkRam + '%' }" /></div>
-                      <b>{{ hostMetrics.hkRam }}%</b>
-                    </div>
-                    <div class="lp-meter">
-                      <span>磁盘</span>
-                      <div class="lp-bar"><i style="width: 31%" /></div>
-                      <b>31%</b>
-                    </div>
-                  </div>
-                  <div class="lp-hc-foot">
-                    <span class="lp-chip-ok">Docker 5/5</span>
-                    <span class="lp-chip-ok">Nginx 3 站点</span>
-                    <button type="button" class="lp-chip-act" @click="selectTab('ssh')">
-                      Web SSH
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Host 2 (clickable anomaly!) -->
-                <div class="lp-host-card warn">
-                  <div class="lp-hc-top">
-                    <div class="lp-hc-name">
-                      <span class="lp-status-dot green" />
-                      <strong>sg-app-01</strong>
-                    </div>
-                    <span class="lp-hc-tier tier-confirm">审批写入</span>
-                  </div>
-                  <div class="lp-hc-meta">198.51.100.24 / Debian 12 / x86_64</div>
-                  <div class="lp-meters">
-                    <div class="lp-meter">
-                      <span>CPU</span>
-                      <div class="lp-bar"><i :style="{ width: hostMetrics.sgCpu + '%' }" /></div>
-                      <b>{{ hostMetrics.sgCpu }}%</b>
-                    </div>
-                    <div class="lp-meter">
-                      <span>内存</span>
-                      <div class="lp-bar"><i :style="{ width: hostMetrics.sgRam + '%' }" /></div>
-                      <b>{{ hostMetrics.sgRam }}%</b>
-                    </div>
-                    <div class="lp-meter">
-                      <span>/data</span>
-                      <div class="lp-bar warn"><i style="width: 88%" /></div>
-                      <b class="text-amber">88%</b>
-                    </div>
-                  </div>
-                  <div class="lp-hc-foot">
-                    <button
-                      type="button"
-                      class="lp-anomaly-pill"
-                      @click="jumpToClaudeDiagnosis"
-                      title="点击用 AI 运维助手排查"
-                    >
-                      <span class="lp-anomaly-dot" aria-hidden="true" />
-                      <span>billing-worker 已退出 → AI 排查</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Host 3 (PostgreSQL + Redis production node) -->
-                <div class="lp-host-card">
-                  <div class="lp-hc-top">
-                    <div class="lp-hc-name">
-                      <span class="lp-status-dot green" />
-                      <strong>tokyo-db-01</strong>
-                    </div>
-                    <span class="lp-hc-tier tier-ro">只读排查</span>
-                  </div>
-                  <div class="lp-hc-meta">192.0.2.88 / Ubuntu 24.04 / PostgreSQL &amp; Redis</div>
-                  <div class="lp-meters">
-                    <div class="lp-meter">
-                      <span>CPU</span>
-                      <div class="lp-bar"><i :style="{ width: hostMetrics.tokyoCpu + '%' }" /></div>
-                      <b>{{ hostMetrics.tokyoCpu }}%</b>
-                    </div>
-                    <div class="lp-meter">
-                      <span>内存</span>
-                      <div class="lp-bar"><i :style="{ width: hostMetrics.tokyoRam + '%' }" /></div>
-                      <b>{{ hostMetrics.tokyoRam }}%</b>
-                    </div>
-                    <div class="lp-meter">
-                      <span>/var/pg</span>
-                      <div class="lp-bar"><i style="width: 44%" /></div>
-                      <b>44%</b>
-                    </div>
-                  </div>
-                  <div class="lp-hc-foot">
-                    <span class="lp-chip-ok">PG 16 / Redis</span>
-                    <span class="lp-chip-muted">UFW 已启用</span>
-                    <button type="button" class="lp-chip-act" @click="selectTab('ssh')">
-                      Web SSH
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <a v-if="screenshot" :key="activePreview"
+            :href="demoHref" target="_self" class="lp-screen" :aria-label="`进入演示：${currentScene.label}`">
+            <picture>
+              <source media="(max-width: 640px)" :srcset="withBase(`/images/preview/${screenshot.name}-mobile.jpg`)" />
+              <img :src="withBase(`/images/preview/${screenshot.name}.jpg`)" width="1376" height="714"
+                :alt="screenshot.alt" />
+            </picture>
+          </a>
 
           <!-- TAB 2: AI ASSISTANT + LIVE PIP TERMINAL -->
           <div v-else-if="activePreview === 'claude'" key="claude" class="lp-mock-claude">
@@ -1469,9 +1191,9 @@ onUnmounted(() => {
 
       <!-- Window Bottom Strip -->
       <div class="lp-window-foot">
-        <span>点击上方页签或告警按钮即可预览交互</span>
-        <a class="lp-foot-cta" :href="withBase('/demo/')" target="_self">
-          进入完整在线 Demo →
+        <span>{{ currentScene.hint }}</span>
+        <a class="lp-foot-cta" :href="demoHref" target="_self">
+          体验{{ currentScene.label }} →
         </a>
       </div>
     </div>
@@ -1554,6 +1276,7 @@ onUnmounted(() => {
 }
 
 .lp-ptab {
+  min-height: 34px;
   padding: 4px 11px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -1596,12 +1319,6 @@ onUnmounted(() => {
   transition: border-color 0.25s ease, background 0.25s ease, color 0.25s ease;
 }
 
-.lp-probe-sync.pulse {
-  border-color: rgba(98, 192, 115, 0.45);
-  background: rgba(70, 167, 88, 0.16);
-  color: #b7ebbf;
-}
-
 .lp-sync-dot {
   position: relative;
   width: 6px;
@@ -1618,12 +1335,6 @@ onUnmounted(() => {
   border-radius: 999px;
   background: rgba(70, 167, 88, 0.45);
   animation: lpDotBreath 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.lp-window-addr {
-  font-family: var(--vp-font-family-mono);
-  font-size: 0.72rem;
-  color: #737373;
 }
 
 .lp-window-body {
@@ -1648,382 +1359,17 @@ onUnmounted(() => {
   transform: translateY(-3px);
 }
 
-/* ==================== TAB 1: SERVERS OVERVIEW ==================== */
-.lp-mock-shell {
-  display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  gap: 14px;
-}
-
-.lp-mock-sidebar {
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  border-radius: 8px;
-  background: #18181b;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.lp-mock-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.84rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  color: #ededed;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.lp-mock-logo-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  background: #ededed;
-  color: #141417;
-  flex-shrink: 0;
-}
-
-.lp-mock-logo-mark svg {
-  width: 13px;
-  height: 13px;
-  display: block;
-}
-
-.lp-mock-nav {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-}
-
-.lp-mock-nav-item {
-  position: relative;
-  width: 100%;
-  text-align: left;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  font-family: inherit;
-  font-size: 0.77rem;
-  color: #a1a1a1;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
-}
-
-.lp-mock-nav-item:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #ededed;
-}
-
-.lp-mock-nav-item.active {
-  background: #1a1a1a;
-  color: #ededed;
-  font-weight: 550;
-}
-
-.lp-mock-nav-item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  border-radius: 2px;
-  background: #ededed;
-}
-
-.lp-mock-claude-btn {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: #141414;
-  color: #ededed;
-  font-size: 0.75rem;
-  font-weight: 550;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-
-.lp-mock-claude-btn:hover {
-  border-color: rgba(255, 255, 255, 0.3);
-  background: #1f1f1f;
-}
+/* Screenshots match the interface at desktop and phone widths. */
+.lp-window-body.is-capture { padding: 0; min-height: 0; }
+.lp-screen, .lp-screen picture, .lp-screen img { display: block; width: 100%; }
+.lp-screen img { aspect-ratio: 1376 / 714; height: auto; }
+.lp-screen:focus-visible { outline: 2px solid var(--lp-badge-blue-fg) !important; outline-offset: -3px; }
 
 .lp-spark {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: #ededed;
-  flex-shrink: 0;
-}
-
-.lp-mini-tag {
-  margin-left: auto;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-family: var(--vp-font-family-mono);
-  font-size: 0.64rem;
-  background: rgba(255, 255, 255, 0.08);
-  color: #a1a1a1;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.lp-mock-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.lp-mock-kpi-bar {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.lp-kpi {
-  padding: 10px 12px;
-  background: #18181b;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.lp-kpi-label {
-  font-size: 0.69rem;
-  color: #737373;
-}
-
-.lp-kpi-val {
-  font-family: var(--vp-font-family-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 1rem;
-  font-weight: 650;
-  color: #ededed;
-}
-
-.lp-kpi-val small {
-  font-size: 0.69rem;
-  font-weight: 450;
-  color: #a1a1a1;
-}
-
-.lp-host-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.lp-host-card {
-  min-width: 0;
-  padding: 13px;
-  border-radius: 8px;
-  background: #18181b;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.lp-host-card.warn {
-  border-color: rgba(255, 178, 36, 0.38);
-}
-
-.lp-hc-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.lp-hc-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 0.84rem;
-  color: #ededed;
-}
-
-.lp-status-dot {
-  position: relative;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.lp-status-dot.green {
-  background: #46a758;
-}
-
-.lp-status-dot.green::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border-radius: 999px;
-  background: rgba(70, 167, 88, 0.42);
-  animation: lpDotBreath 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.lp-hc-tier {
-  font-family: var(--vp-font-family-base);
-  font-size: 0.65rem;
-  font-weight: 550;
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-
-.tier-full {
-  background: rgba(70, 167, 88, 0.12);
-  color: #62c073;
-  border-color: rgba(98, 192, 115, 0.24);
-}
-
-.tier-confirm {
-  background: rgba(82, 168, 255, 0.12);
-  color: #52a8ff;
-  border-color: rgba(82, 168, 255, 0.24);
-}
-
-.tier-ro {
-  background: rgba(255, 255, 255, 0.06);
-  color: #a1a1a1;
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-.lp-hc-meta {
-  font-family: var(--vp-font-family-mono);
-  font-size: 0.68rem;
-  color: #737373;
-}
-
-.lp-meters {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.lp-meter {
-  display: grid;
-  grid-template-columns: 36px 1fr 48px;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.7rem;
-  color: #a1a1a1;
-}
-
-.lp-meter b {
-  font-family: var(--vp-font-family-mono);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  font-weight: 550;
-  color: #ededed;
-}
-
-.lp-bar {
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  overflow: hidden;
-}
-
-.lp-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: #ededed;
-  transition: width 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.lp-bar.warn i {
-  background: #ffb224;
-}
-
-.lp-hc-foot {
-  margin-top: auto;
-  padding-top: 6px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.lp-chip-ok,
-.lp-chip-act,
-.lp-chip-muted,
-.lp-anomaly-pill {
-  font-size: 0.67rem;
-  padding: 3px 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-}
-
-.lp-chip-ok {
-  background: rgba(70, 167, 88, 0.12);
-  color: #62c073;
-  border-color: rgba(98, 192, 115, 0.24);
-}
-
-.lp-chip-act {
-  background: #1a1a1a;
-  color: #ededed;
-  border-color: rgba(255, 255, 255, 0.16);
-  cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-
-.lp-chip-act:hover {
-  background: #262626;
-  border-color: rgba(255, 255, 255, 0.3);
-}
-
-.lp-chip-muted {
-  background: rgba(255, 255, 255, 0.06);
-  color: #a1a1a1;
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-.lp-anomaly-pill {
-  width: 100%;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  text-align: left;
-  background: rgba(255, 178, 36, 0.12);
-  color: #ffb224;
-  border-color: rgba(255, 178, 36, 0.36);
-  cursor: pointer;
-  font-weight: 550;
-  animation: lpAnomalyPulse 2.4s ease-in-out infinite;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-
-.lp-anomaly-pill:hover {
-  background: rgba(255, 178, 36, 0.22);
-  border-color: rgba(255, 178, 36, 0.56);
-}
-
-.lp-anomaly-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #ffb224;
   flex-shrink: 0;
 }
 
@@ -2830,14 +2176,6 @@ onUnmounted(() => {
   border-color: var(--lp-badge-slate-border);
 }
 
-.text-amber {
-  color: #ffb224 !important;
-}
-
-.text-green {
-  color: #62c073 !important;
-}
-
 /* ==================== KEYFRAMES & PAUSE / REDUCED MOTION ==================== */
 @keyframes lpDotBreath {
   0% {
@@ -2851,18 +2189,6 @@ onUnmounted(() => {
   100% {
     transform: scale(1.9);
     opacity: 0;
-  }
-}
-
-@keyframes lpAnomalyPulse {
-  0%,
-  100% {
-    border-color: rgba(255, 178, 36, 0.34);
-    background: rgba(255, 178, 36, 0.12);
-  }
-  50% {
-    border-color: rgba(255, 178, 36, 0.62);
-    background: rgba(255, 178, 36, 0.19);
   }
 }
 
@@ -2929,8 +2255,6 @@ onUnmounted(() => {
 
 /* Pause continuous animations when off-screen, hidden, or reduced-motion */
 .lp-showcase-outer.is-paused .lp-sync-dot::after,
-.lp-showcase-outer.is-paused .lp-status-dot.green::after,
-.lp-showcase-outer.is-paused .lp-anomaly-pill,
 .lp-showcase-outer.is-paused .lp-shimmer-beam,
 .lp-showcase-outer.is-paused .lp-trace-dot.pulse::after,
 .lp-showcase-outer.is-paused .lp-live-pill i::after,
@@ -2943,8 +2267,6 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .lp-sync-dot::after,
-  .lp-status-dot.green::after,
-  .lp-anomaly-pill,
   .lp-shimmer-beam,
   .lp-trace-dot.pulse::after,
   .lp-live-pill i::after,
@@ -2962,7 +2284,6 @@ onUnmounted(() => {
     opacity: 0;
   }
 
-  .lp-bar i,
   .lp-tab-fade-enter-active,
   .lp-tab-fade-leave-active {
     transition: none !important;
@@ -2971,15 +2292,6 @@ onUnmounted(() => {
 
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1024px) {
-  .lp-mock-shell {
-    grid-template-columns: 1fr;
-  }
-  .lp-mock-sidebar {
-    display: none;
-  }
-  .lp-host-cards {
-    grid-template-columns: 1fr;
-  }
   .lp-mock-claude {
     grid-template-columns: 1fr;
   }
@@ -3000,23 +2312,19 @@ onUnmounted(() => {
 
 @media (max-width: 640px) {
   .lp-window-bar {
-    padding: 10px 12px;
+    padding: 6px;
     gap: 8px;
   }
-  .lp-window-addr {
-    display: none;
-  }
+  .lp-showcase-outer { max-width: 404px; margin: 26px auto 0; }
+  .lp-window-dots, .lp-window-meta { display: none; }
+  .lp-preview-tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lp-screen img { aspect-ratio: 390 / 844; }
   .lp-window-body {
     min-height: 340px;
     padding: 12px;
   }
-  .lp-ptab {
-    padding: 4px 8px;
-    font-size: 0.72rem;
-  }
-  .lp-mock-kpi-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .lp-ptab { min-height: 40px; padding: 4px; font-size: 0.76rem; }
+  .lp-foot-cta { display: inline-flex; align-items: center; min-height: 40px; }
   .lp-term-code {
     padding: 12px;
     font-size: 0.7rem;

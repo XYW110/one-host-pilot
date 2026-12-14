@@ -2,18 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   AlertTriangle,
-  Download,
   FileCode2,
   FolderKanban,
   HardDrive,
   Info,
   KeyRound,
+  Maximize2,
+  Minimize2,
   Network,
   Play,
   RefreshCw,
-  RotateCcw,
-  Search,
-  Square,
   Terminal,
 } from 'lucide-vue-next'
 import type {
@@ -24,7 +22,9 @@ import type {
 } from '@/types/domain'
 import { useOpsStore } from '@/stores/ops'
 import { InkBadge } from '@/components/looseleaf'
-import { Badge, Button, Input, Sheet } from '@/components/ui'
+import { Badge, Button, Sheet } from '@/components/ui'
+import HostActionMenu from './HostActionMenu.vue'
+import HostLogViewer from './HostLogViewer.vue'
 import {
   formatClockOnly,
   formatFullLocalTime,
@@ -36,6 +36,7 @@ const props = defineProps<{
   open: boolean
   host: ServerNode
   container: DockerContainer | null
+  initialTab?: DrawerTab
 }>()
 
 const emit = defineEmits<{
@@ -52,24 +53,19 @@ const activeTab = ref<DrawerTab>('logs')
 // Logs state
 const tailLines = ref<50 | 100 | 300>(100)
 const autoRefresh = ref(false)
-const logFilter = ref('')
+const fullscreen = ref(false)
 const logsLoading = ref(false)
 const logsError = ref<string | null>(null)
 const logsData = ref<DockerLogsResponse | null>(null)
-const logViewerEl = ref<HTMLElement | null>(null)
+const logViewer = ref<InstanceType<typeof HostLogViewer>>()
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+let logsRequest = 0
+let inspectRequest = 0
 
 // Inspect state
 const inspectLoading = ref(false)
 const inspectError = ref<string | null>(null)
 const inspectData = ref<DockerInspectSummary | null>(null)
-
-const filteredLogLines = computed<string[]>(() => {
-  const all = logsData.value?.lines ?? []
-  const kw = logFilter.value.trim().toLowerCase()
-  if (!kw) return all
-  return all.filter((line) => line.toLowerCase().includes(kw))
-})
 
 const splitInspectPorts = computed(() => {
   const raw = inspectData.value?.ports ?? props.container?.ports ?? []
@@ -140,73 +136,69 @@ function stopAutoRefresh() {
   }
 }
 
-async function scrollLogsToBottom() {
-  await nextTick()
-  if (logViewerEl.value) {
-    logViewerEl.value.scrollTop = logViewerEl.value.scrollHeight
-  }
-}
-
 async function loadLogs(options?: { silent?: boolean }) {
-  if (!props.container) return
-  if (!options?.silent) logsLoading.value = true
+  if (!props.container || (options?.silent && (logsLoading.value || logViewer.value?.selecting))) return
+  const request = ++logsRequest
+  logsLoading.value = true
   logsError.value = null
   try {
     const res = await opsStore.getDockerLogs(props.host.id, props.container.name, tailLines.value)
+    if (request !== logsRequest || logViewer.value?.selecting) return
     logsData.value = res
     if (!options?.silent) {
-      await scrollLogsToBottom()
+      await nextTick()
+      await logViewer.value?.scrollToBottom()
     }
   } catch (err) {
-    logsError.value = err instanceof Error ? err.message : '拉取容器日志失败'
+    if (request === logsRequest) logsError.value = err instanceof Error ? err.message : '拉取容器日志失败'
   } finally {
-    if (!options?.silent) logsLoading.value = false
+    if (request === logsRequest) logsLoading.value = false
   }
 }
 
 async function loadInspect() {
   if (!props.container) return
+  const request = ++inspectRequest
   inspectLoading.value = true
   inspectError.value = null
   try {
-    inspectData.value = await opsStore.getDockerInspect(props.host.id, props.container.name)
+    const res = await opsStore.getDockerInspect(props.host.id, props.container.name)
+    if (request === inspectRequest) inspectData.value = res
   } catch (err) {
-    inspectError.value = err instanceof Error ? err.message : '拉取容器配置详情失败'
+    if (request === inspectRequest) inspectError.value = err instanceof Error ? err.message : '拉取容器配置详情失败'
   } finally {
-    inspectLoading.value = false
+    if (request === inspectRequest) inspectLoading.value = false
   }
 }
 
+// Invalidate in-flight responses before switching targets, including same-name replacements.
 watch(
-  [() => props.open, () => props.container?.name],
-  ([isOpen, nextName], [prevOpen, prevName]) => {
-    if (!isOpen || !nextName) {
-      autoRefresh.value = false
-      stopAutoRefresh()
-      return
-    }
-    if (!prevOpen || nextName !== prevName) {
-      activeTab.value = 'logs'
-      logFilter.value = ''
-      logsData.value = null
-      inspectData.value = null
-      autoRefresh.value = false
-      stopAutoRefresh()
-      void loadLogs()
-    }
+  [() => props.open, () => props.host.id, () => props.container?.id, () => props.container?.name],
+  () => {
+    logsRequest++
+    inspectRequest++
+    fullscreen.value = false
+    autoRefresh.value = false
+    stopAutoRefresh()
+    logsLoading.value = inspectLoading.value = false
+    logsData.value = inspectData.value = null
+    logsError.value = inspectError.value = null
+    if (!props.open || !props.container) return
+    activeTab.value = props.initialTab ?? 'logs'
+    if (activeTab.value === 'logs') void loadLogs()
+    else void loadInspect()
   },
   { immediate: true },
 )
 
 watch(activeTab, (tab) => {
   if (!props.open || !props.container) return
-  if (tab === 'inspect' && !inspectData.value && !inspectLoading.value) {
-    void loadInspect()
-  }
-  if (tab !== 'logs') {
+  if (tab === 'inspect') {
+    if (!inspectData.value && !inspectLoading.value) void loadInspect()
     stopAutoRefresh()
-  } else if (autoRefresh.value) {
-    startAutoRefresh()
+  } else {
+    if (!logsData.value && !logsLoading.value) void loadLogs()
+    if (autoRefresh.value) startAutoRefresh()
   }
 })
 
@@ -238,11 +230,6 @@ watch(autoRefresh, (enabled) => {
 
 onBeforeUnmount(stopAutoRefresh)
 
-function triggerAction(verb: 'restart' | 'stop' | 'start' | 'update') {
-  if (!props.container) return
-  opsStore.requestDockerAction(props.host.id, props.container.id, verb)
-}
-
 function handleOpenCompose() {
   const proj = props.container?.composeProject || inspectData.value?.composeProject
   if (!proj) return
@@ -260,10 +247,19 @@ function handleOpenChange(next: boolean) {
     :open="open"
     :prevent-close="hasPendingConfirm"
     side="right"
-    size="xl"
-    body-class="flex flex-col gap-3 p-4 overflow-hidden"
+    :size="fullscreen ? 'full' : 'xl'"
+    class="h-dvh max-sm:w-screen max-sm:max-w-full max-sm:[&_button]:min-h-10 max-sm:[&_button]:min-w-10"
+    body-class="flex flex-col gap-2 p-3 sm:p-4"
     @update:open="handleOpenChange"
   >
+    <template #headerExtra>
+      <Button size="icon-sm" variant="ghost" :aria-pressed="fullscreen"
+        :title="fullscreen ? '退出全屏' : '全屏查看'" :aria-label="fullscreen ? '退出全屏' : '全屏查看'"
+        @click="fullscreen = !fullscreen">
+        <Minimize2 v-if="fullscreen" class="h-4 w-4" />
+        <Maximize2 v-else class="h-4 w-4" />
+      </Button>
+    </template>
     <template #header>
       <div v-if="container" class="space-y-1.5 pr-1">
         <div class="flex flex-wrap items-center gap-2">
@@ -276,14 +272,14 @@ function handleOpenChange(next: boolean) {
             size="xs"
           />
           <span
-            v-if="container.state === 'running'"
+            v-if="!fullscreen && container.state === 'running'"
             class="font-mono-num text-[11px] text-ink-muted"
             :title="formatFullLocalTime(container.startedAt)"
           >
             已运行 {{ formatUptimeSince(container.startedAt) }}
           </span>
           <span
-            v-if="container.cpuPct !== null || container.memMb !== null"
+            v-if="!fullscreen && (container.cpuPct !== null || container.memMb !== null)"
             class="font-mono-num text-[11px] text-ink-2"
           >
             · CPU {{ container.cpuPct !== null ? `${container.cpuPct.toFixed(1)}%` : '—' }} ·
@@ -291,61 +287,10 @@ function handleOpenChange(next: boolean) {
           </span>
         </div>
 
-        <p class="truncate font-mono-num text-[11px] text-ink-muted" :title="container.image">
+        <p v-if="!fullscreen" class="truncate font-mono-num text-[11px] text-ink-muted" :title="container.image">
           {{ container.image }}
         </p>
 
-        <!-- 快捷受控操作条（启停统一收敛到抽屉内） -->
-        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <Button
-            v-if="container.state !== 'running'"
-            size="xs"
-            variant="default"
-            class="h-6 px-2 text-[11px]"
-            @click="triggerAction('start')"
-          >
-            <Play class="h-3 w-3" />
-            启动
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            class="h-6 px-2 text-[11px]"
-            @click="triggerAction('restart')"
-          >
-            <RotateCcw class="h-3 w-3" />
-            重启
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            class="h-6 px-2 text-[11px]"
-            @click="triggerAction('update')"
-          >
-            <Download class="h-3 w-3" />
-            拉取更新
-          </Button>
-          <Button
-            v-if="container.state === 'running'"
-            size="xs"
-            variant="destructive-outline"
-            class="h-6 px-2 text-[11px]"
-            @click="triggerAction('stop')"
-          >
-            <Square class="h-3 w-3" />
-            停止
-          </Button>
-          <Button
-            v-if="container.composeProject"
-            size="xs"
-            variant="ghost"
-            class="h-6 px-2 text-[11px] text-marker"
-            @click="handleOpenCompose"
-          >
-            <FileCode2 class="h-3 w-3" />
-            编辑 Compose
-          </Button>
-        </div>
       </div>
     </template>
 
@@ -388,90 +333,53 @@ function handleOpenChange(next: boolean) {
         </button>
       </div>
 
-      <span
-        v-if="activeTab === 'logs' && logsData?.fetchedAt"
-        class="font-mono-num text-[10.5px] text-ink-muted"
-      >
-        {{ filteredLogLines.length }} 行 · 更新于 {{ formatClockOnly(logsData.fetchedAt) }}
-      </span>
+      <div v-if="container" class="flex flex-wrap items-center gap-1.5">
+        <Button v-if="container.state !== 'running'" size="sm" variant="default"
+          @click="opsStore.requestDockerAction(host.id, container.id, 'start')">
+          <Play class="h-3 w-3" />启动
+        </Button>
+        <Button v-if="container.composeProject || inspectData?.composeProject" size="sm" variant="ghost"
+          class="text-marker" @click="handleOpenCompose">
+          <FileCode2 class="h-3.5 w-3.5" />编辑 Compose
+        </Button>
+        <HostActionMenu :host-id="host.id" :target="container" />
+      </div>
     </div>
 
-    <!-- 页签一：实时日志 -->
-    <div v-if="activeTab === 'logs'" class="flex min-h-0 flex-1 flex-col gap-2">
-      <div class="flex shrink-0 flex-wrap items-center gap-1.5">
-        <div class="relative min-w-[160px] flex-1">
-          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
-          <Input
-            v-model="logFilter"
-            size="sm"
-            placeholder="关键词筛选日志…"
-            class="pl-7"
-          />
-        </div>
-
-        <select
-          v-model.number="tailLines"
-          aria-label="日志行数"
-          class="h-7 rounded-md border border-border bg-card px-2 font-mono-num text-xs text-foreground focus:border-ring focus:outline-none"
-        >
+    <p v-if="!container" class="text-xs text-ink-muted">当前主机中已找不到该容器。</p>
+    <div v-else v-show="activeTab === 'logs'" class="flex min-h-fit flex-1 flex-col gap-2">
+      <div class="flex shrink-0 flex-wrap items-center gap-1.5 max-sm:[&_select]:min-h-10">
+        <select v-model.number="tailLines" aria-label="日志行数" :disabled="logViewer?.selecting"
+          class="h-7 rounded-md border border-border bg-card px-2 font-mono-num text-xs text-foreground focus:border-ring focus:outline-none">
           <option :value="50">最近 50 行</option>
           <option :value="100">最近 100 行</option>
           <option :value="300">最近 300 行</option>
         </select>
-
-        <button
-          type="button"
-          class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors"
-          :class="
-            autoRefresh
-              ? 'border-[var(--ll-ok-border)] bg-status-ok-bg text-status-ok'
-              : 'border-border bg-card text-muted-foreground hover:text-foreground'
-          "
-          @click="autoRefresh = !autoRefresh"
-        >
-          <span
-            class="h-1.5 w-1.5 rounded-full"
-            :class="autoRefresh ? 'animate-pulse bg-status-ok' : 'bg-ink-faint'"
-          />
+        <Button size="sm" :aria-pressed="autoRefresh"
+          :class="autoRefresh ? 'border-[var(--ll-ok-border)] bg-status-ok-bg text-status-ok' : ''"
+          @click="autoRefresh = !autoRefresh">
+          <span class="h-1.5 w-1.5 rounded-full" :class="autoRefresh ? 'animate-pulse bg-status-ok' : 'bg-ink-faint'" />
           5s 自动刷新
-        </button>
-
-        <Button
-          size="xs"
-          variant="outline"
-          :disabled="logsLoading"
-          @click="loadLogs()"
-        >
-          <RefreshCw class="h-3 w-3" :class="logsLoading ? 'animate-spin' : ''" />
-          刷新
         </Button>
+        <Button size="sm" :disabled="logsLoading || logViewer?.selecting" @click="loadLogs()">
+          <RefreshCw class="h-3 w-3" :class="logsLoading ? 'animate-spin' : ''" />刷新
+        </Button>
+        <span v-if="logsData?.fetchedAt" class="ml-auto font-mono-num text-[11px] text-ink-muted">
+          更新于 {{ formatClockOnly(logsData.fetchedAt) }}
+        </span>
       </div>
-
-      <div
-        v-if="logsError"
-        class="flex items-start gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
-      >
-        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span>{{ logsError }}</span>
+      <div v-if="logsError" class="flex shrink-0 items-start gap-2 break-all rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger">
+        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />{{ logsError }}
       </div>
-
-      <div
-        ref="logViewerEl"
-        class="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-muted/40 p-3 font-mono-num text-[11px] leading-[1.55] text-ink"
-      >
-        <div v-if="logsLoading && !logsData" class="flex items-center gap-2 text-ink-muted">
-          <RefreshCw class="h-3.5 w-3.5 animate-spin" />
-          正在拉取容器日志…
-        </div>
-        <div v-else-if="filteredLogLines.length === 0" class="text-ink-muted">
-          {{ (logsData?.lines.length ?? 0) === 0 ? '该容器暂无日志输出。' : '当前关键词下无匹配日志行。' }}
-        </div>
-        <pre v-else class="whitespace-pre-wrap break-all">{{ filteredLogLines.join('\n') }}</pre>
-      </div>
+      <HostLogViewer v-if="logsData?.lines.length" ref="logViewer" :key="container.id"
+        source="docker" :host="host" :target="container" :lines="logsData.lines" />
+      <p v-else-if="!logsError" class="py-4 text-xs text-ink-muted">
+        {{ logsLoading ? '正在拉取容器日志…' : '该容器暂无日志输出。' }}
+      </p>
     </div>
 
     <!-- 页签二：配置与挂载（Inspect） -->
-    <div v-else class="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5 text-xs">
+    <div v-if="container && activeTab === 'inspect'" class="space-y-3 break-all pr-0.5 text-xs [&_dd]:min-w-0">
       <div
         v-if="inspectLoading && !inspectData"
         class="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-4 text-ink-muted"

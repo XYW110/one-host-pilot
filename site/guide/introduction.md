@@ -3,7 +3,7 @@
 给想了解底层设计与安全边界的用户阅读；如果是首次安装，请直接从 [快速安装与首次登录](./quick-start.md) 开始。
 
 ::: tip 先体验再部署
-无需安装任何环境，直接访问 <a href="/one-host-pilot/demo/" target="_self">在线互动 Demo</a>，即可在浏览器里体验多主机巡检、单机运维、模拟 Web SSH、多账号 DNS 与 AI 流式排障及 Diff 审批。
+打开 <a href="/one-host-pilot/demo/" target="_self">在线互动 Demo</a>，点顶部「体验场景」即可切换示例。试试 <a href="/one-host-pilot/demo/#/?demoSearch=nginx" target="_self">搜索 nginx</a>，比较同一主机上的容器和系统服务；也可以直接 <a href="/one-host-pilot/demo/#/hosts/host-sg-app-01?tab=docker&amp;focus=ctr-sg-billing-worker" target="_self">定位异常容器</a>。所有数据、终端和 AI 回复均为模拟，请勿填写真实凭据。
 :::
 
 ---
@@ -12,7 +12,7 @@
 
 **One-Host Pilot（简称 `OH Pilot`）** 是一款自托管的轻量级多 Linux 服务器运维面板。你只需在**一台主控机**用 Docker Compose 拉起控制面，就能把分散在各云厂商的 **3–30 台 Linux VPS / 服务器**收拢到同一个控制台里，省去在探针页、本地 SSH 终端、宝塔 / Nginx 配置、云商 DNS 控制台与 AI 聊天窗口之间反复切换的麻烦：
 
-- **监控与终端**：首页一屏汇总真实磁盘占用、CPU / 内存 / 负载与异常胶囊，点击直达对应容器、挂载点或服务；内置 `@xterm/xterm` 浏览器 Web SSH。
+- **监控与终端**：首页可切换趋势卡片与紧凑列表。使用 `⌘ K` / `Ctrl K` 跨主机定位容器、服务、域名与证书，或点击异常跳到具体对象。手机支持底部导航，Web SSH 提供方向键和常用组合键。
 - **日常运维与多面板桥接**：支持 Docker Compose 按栈分组管理与 Diff 校验回滚、systemd 服务管理、统一 **站点（本机 Nginx + 1Panel OpenResty）** 管理、UFW 防火墙、SSH 公钥，以及可选的 **宝塔** / **1Panel** 桥接。
 - **域名资产、自动证书与 AI 排障**：统一管理多账号 Cloudflare / 阿里云 / 腾讯云 / DNSPod 共享 DNS 账号、多 CA ACME DNS-01 自动证书签发续期与多目标下发；内置原生 **多模型 AI 运维助手**（Anthropic、OpenAI、DeepSeek、Gemini、Qwen、中转站与 Ollama）及 **35 项内置与官方 API 工具（6 大能力域）**。
 
@@ -20,8 +20,8 @@
 
 以一次磁盘告警为例：
 
-1. **一屏定位**：在 **服务器总览** 看到 `hk-edge-01` 出现 `磁盘 /var/lib/docker 91%` 异常胶囊，点击直达该主机磁盘挂载详情。
-2. **携带上下文提问**：打开右上角 AI 助手（自动带入当前主机上下文），询问「帮我看下 `hk-edge-01` 是什么占满了磁盘，优先查 Docker 日志和悬空镜像」。
+1. **一屏定位**：打开 <a href="/one-host-pilot/demo/#/hosts/host-sg-app-01?tab=disks&amp;focus=disk-sg-data" target="_self">`sg-app-01` 的磁盘告警示例</a>，检查 `/data` 挂载点的用量和采样时间。
+2. **携带上下文提问**：在挂载点旁点 AI 排查，检查并编辑预填的空间和 Inode 使用率，再决定是否发送。以下步骤说明真实部署中使用审批写入模式的流程。
 3. **只读自动巡检**：AI 自动调用只读工具扫描大文件 Top 15 与 Docker 空间，快速定位到某个容器的 `json-file` 日志已涨至 18 GB，外加 4.2 GB 悬空镜像。
 4. **红绿 Diff 审批生效**：你让 AI 给对应 `docker-compose.yml` 补上 `max-size: "50m"`、`max-file: "3"` 日志轮转并清理悬空镜像。AI 不会直接修改，而是弹出红绿 Diff 审批卡；点击 **批准执行** 后，主控自动备份原文件、执行 `docker compose config` 校验并生效，全程记入审计日志。
 

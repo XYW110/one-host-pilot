@@ -196,6 +196,8 @@ func NewServer(cfg Config, store Store) *Server {
 	mux.HandleFunc("POST /api/v1/probe/report", s.handleProbeReport)
 	mux.HandleFunc("POST /api/v1/hosts/register", s.handleRegisterHost)
 	mux.HandleFunc("GET /api/v1/hosts", s.handleListHosts)
+	mux.HandleFunc("GET /api/v1/monitoring/host-trends", s.handleHostTrends)
+	mux.HandleFunc("GET /api/v1/search/runtimes", s.handleRuntimeIndex)
 	mux.HandleFunc("GET /api/v1/hosts/{id}", s.handleGetHost)
 	mux.HandleFunc("PATCH /api/v1/hosts/{id}", s.handlePatchHost)
 	mux.HandleFunc("GET /api/v1/hosts/{id}/detail", s.handleGetHostDetail)
@@ -751,6 +753,18 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 		ServerTime:      now,
 		ProbeStatus:     res.ProbeStatus,
 	})
+}
+
+func (s *Server) handleHostTrends(w http.ResponseWriter, r *http.Request) {
+	if !s.RequirePluginEnabled(w, r, "monitoring") {
+		return
+	}
+	trends, err := s.store.ListHostTrends(r.Context(), 24)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list host trends failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, trends)
 }
 
 func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {

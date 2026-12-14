@@ -29,6 +29,8 @@ import type {
 
 const props = defineProps<{
   cert: ManagedCertificateDTO
+  loading: boolean
+  loadFailed: boolean
   initialTargetPrefill?: CertificateDeployTargetPrefill | null
 }>()
 
@@ -39,6 +41,7 @@ const emit = defineEmits<{
 const certStore = useCertificatesStore()
 
 const showForm = ref(false)
+const formAnchor = ref<HTMLElement | null>(null)
 const editingTarget = ref<CertificateDeployTargetDTO | null>(null)
 const activePrefill = ref<CertificateDeployTargetPrefill | null>(null)
 
@@ -48,6 +51,13 @@ const targets = computed<CertificateDeployTargetDTO[]>(
 
 const enabledTargetCount = computed(() => targets.value.filter((t) => t.enabled).length)
 const isBatchDeploying = computed(() => certStore.isDeployingCert(props.cert.id))
+const deploying = computed(() => isBatchDeploying.value || targets.value.some((t) => certStore.isDeployingTarget(t.id)))
+const canDeploy = computed(() =>
+  props.cert.hasCertificate && !props.loading && !props.loadFailed && !deploying.value &&
+  props.cert.status !== 'issuing' && !certStore.isIssuingCert(props.cert.id),
+)
+
+watch(formAnchor, (el) => el?.scrollIntoView({ block: 'start' }), { flush: 'post' })
 
 watch(
   () => props.cert.id,
@@ -95,12 +105,12 @@ function closeForm() {
 }
 
 function handleBatchDeploy() {
-  if (!props.cert.hasCertificate || enabledTargetCount.value === 0 || isBatchDeploying.value) return
+  if (!canDeploy.value || enabledTargetCount.value === 0) return
   certStore.requestDeployCertificate(props.cert, enabledTargetCount.value)
 }
 
 function handleSingleDeploy(target: CertificateDeployTargetDTO) {
-  if (!props.cert.hasCertificate || !target.enabled || certStore.isDeployingTarget(target.id)) return
+  if (!canDeploy.value || !target.enabled) return
   certStore.requestDeployTarget(props.cert, target)
 }
 
@@ -131,7 +141,7 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
           <span>证书部署目标</span>
         </span>
         <Badge variant="secondary" size="xs" mono>
-          {{ targets.length }} 个目标
+          {{ cert.targetSummary.enabled }} / {{ cert.targetSummary.total }} 已启用
         </Badge>
         <Badge v-if="cert.targetSummary.synced > 0" variant="ok" size="xs" mono>
           已同步 {{ cert.targetSummary.synced }}
@@ -144,22 +154,23 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
         </Badge>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div v-if="!showForm" class="flex flex-wrap items-center gap-1.5">
         <Button
           v-if="enabledTargetCount > 0"
           size="xs"
           variant="outline"
-          :disabled="!cert.hasCertificate || isBatchDeploying"
+          :disabled="!canDeploy"
           @click="handleBatchDeploy"
         >
           <RefreshCw v-if="isBatchDeploying" class="h-3 w-3 animate-spin" />
           <Send v-else class="h-3 w-3" />
-          <span>{{ isBatchDeploying ? '下发中…' : `批量下发 (${enabledTargetCount})` }}</span>
+          <span>{{ isBatchDeploying ? '下发中…' : `下发全部启用目标 (${enabledTargetCount})` }}</span>
         </Button>
 
         <Button
           size="xs"
-          variant="default"
+          variant="outline"
+          :disabled="loading || loadFailed || deploying"
           @click="openAddForm"
         >
           <Plus class="h-3 w-3" />
@@ -168,34 +179,39 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
       </div>
     </div>
 
-    <!-- 新增 / 编辑目标表单 -->
-    <CertificateDeployTargetForm
-      v-if="showForm"
-      :cert="cert"
-      :editing-target="editingTarget"
-      :prefill="activePrefill"
-      @cancel="closeForm"
-      @saved="closeForm"
-    />
-
-    <!-- 仅托管模式空状态 -->
-    <div
-      v-if="targets.length === 0 && !showForm"
-      class="rounded-md border border-dashed border-border bg-muted/15 px-3 py-3 text-[11px] text-ink-muted"
-    >
-      当前处于「仅托管模式」，无需绑定目标即可自动签发、续期与审计导出 PEM；点击右上角「添加部署目标」即可将证书原子下发到受管主机并触发白名单重载。
+    <div v-if="showForm" ref="formAnchor" class="scroll-mt-3">
+      <CertificateDeployTargetForm
+        :cert="cert"
+        :editing-target="editingTarget"
+        :prefill="activePrefill"
+        @cancel="closeForm"
+        @saved="closeForm"
+      />
+    </div>
+    <p v-else-if="loading" role="status" class="text-ink-muted">正在加载部署目标…</p>
+    <p v-else-if="loadFailed" class="text-status-warn">请重新加载详情后再操作部署目标。</p>
+    <p v-else-if="!targets.length" class="text-ink-muted">
+      当前仅托管证书。添加主机文件、1Panel 或宝塔站点后，才能向目标下发证书和私钥。
+    </p>
+    <p v-else-if="!cert.hasCertificate" class="text-ink-2">已保存目标，需先签发证书才能下发。</p>
+    <p v-else-if="!enabledTargetCount" class="text-ink-muted">所有目标均已停用。编辑目标并启用后才能下发。</p>
+    <div v-else class="space-y-1 text-ink-2">
+      <p>手动签发后需另行确认下发。批量操作会覆盖所有启用目标，包括已同步的目标，并按各自配置重载服务。</p>
+      <p v-if="cert.targetSummary.pendingCatchup" class="text-status-warn">
+        断联目标恢复在线后，后台可自动补发。因证书更新而待同步的目标，请手动下发。
+      </p>
+      <p v-if="cert.targetSummary.failed" class="text-status-danger">请检查失败目标的主机连接和配置，修复后可单独重试，无需重新签发。</p>
     </div>
 
-    <!-- 部署目标卡片列表 -->
-    <div v-else-if="targets.length > 0" class="space-y-2">
+    <div v-if="!showForm && !loadFailed && targets.length" class="space-y-2">
       <div
         v-for="target in targets"
         :key="target.id"
-        class="space-y-2 rounded-md border border-border/80 bg-muted/15 p-2.5"
-        :class="!target.enabled ? 'opacity-70' : ''"
+        class="space-y-2 rounded-md border bg-muted/15 p-2.5"
+        :class="!target.enabled ? 'border-border opacity-70' : target.status === 'failed' ? 'border-[var(--ll-danger-border)]' : 'border-border'"
       >
         <div class="flex flex-wrap items-start justify-between gap-2">
-          <div class="min-w-0 flex-1 space-y-1">
+          <div class="min-w-0 flex-[1_1_230px] space-y-1">
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="truncate font-semibold text-ink" :title="target.name">
                 {{ target.name }}
@@ -212,7 +228,7 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
               <Badge v-if="!target.enabled" variant="secondary" size="xs">已停用</Badge>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-2">
+            <div class="flex flex-wrap items-center gap-1.5 text-[13px] text-ink-2">
               <span>主机：{{ target.hostName || target.hostId }}</span>
               <Badge :variant="hostStatusBadge(target.hostProbeStatus).variant" size="xs">
                 <WifiOff v-if="target.hostProbeStatus === 'disconnected'" class="mr-0.5 h-2.5 w-2.5" />
@@ -254,21 +270,22 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
             </div>
           </div>
 
-          <div class="flex shrink-0 items-center gap-1">
+          <div class="flex flex-wrap items-center gap-1">
             <Button
               size="xs"
               variant="outline"
-              class="h-6 px-2 text-[11px]"
-              :disabled="!cert.hasCertificate || !target.enabled || certStore.isDeployingTarget(target.id) || isBatchDeploying"
+              class="h-6 px-2 text-[13px]"
+              :disabled="!canDeploy || !target.enabled"
               @click="handleSingleDeploy(target)"
             >
               <RefreshCw v-if="certStore.isDeployingTarget(target.id)" class="h-3 w-3 animate-spin" />
               <Send v-else class="h-3 w-3" />
               <span>
                 {{
-                  target.status === 'blocked_disconnected' || target.status === 'pending_retry'
-                    ? '立即补发'
-                    : '立即下发'
+                  certStore.isDeployingTarget(target.id) ? '下发中…'
+                    : target.status === 'failed' ? '重试下发'
+                      : target.status === 'blocked_disconnected' || target.status === 'pending_retry' ? '立即补发'
+                        : '立即下发'
                 }}
               </span>
             </Button>
@@ -276,7 +293,10 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
             <Button
               size="xs"
               variant="ghost"
-              class="h-6 px-1.5 text-[11px]"
+              class="h-6 px-1.5 text-[13px]"
+              :aria-label="`编辑部署目标 ${target.name}`"
+              title="编辑部署目标"
+              :disabled="deploying || loading"
               @click="openEditForm(target)"
             >
               <Pencil class="h-3 w-3" />
@@ -285,7 +305,10 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
             <Button
               size="xs"
               variant="ghost"
-              class="h-6 px-1.5 text-[11px] text-ink-muted hover:bg-status-danger-bg hover:text-status-danger"
+              class="h-6 px-1.5 text-[13px] text-ink-muted hover:bg-status-danger-bg hover:text-status-danger"
+              :aria-label="`删除部署目标 ${target.name}`"
+              title="删除部署目标"
+              :disabled="deploying || loading"
               @click="handleDeleteTarget(target)"
             >
               <Trash2 class="h-3 w-3" />
@@ -296,12 +319,12 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
         <!-- 路径与自定义命令摘要 -->
         <div
           v-if="target.targetType === 'managed_host_file'"
-          class="space-y-1 rounded border border-border/60 bg-card/80 px-2.5 py-1.5 text-[10.5px]"
+          class="space-y-1 rounded border border-border/60 bg-card/80 px-2.5 py-1.5 text-[12px]"
         >
-          <div class="font-mono-num truncate text-ink-2" :title="target.config.certPath">
+          <div class="font-mono-num break-all text-ink-2" :title="target.config.certPath">
             <span class="text-ink-muted">fullchain (0644):</span> {{ target.config.certPath }}
           </div>
-          <div class="font-mono-num truncate text-ink-2" :title="target.config.keyPath">
+          <div class="font-mono-num break-all text-ink-2" :title="target.config.keyPath">
             <span class="text-ink-muted">privkey (0600):</span> {{ target.config.keyPath }}
           </div>
           <div
@@ -319,15 +342,15 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
         <!-- 1Panel 网站证书目标摘要 -->
         <div
           v-else-if="target.targetType === 'one_panel_site'"
-          class="space-y-1 rounded border border-border/60 bg-card/80 px-2.5 py-1.5 text-[10.5px]"
+          class="space-y-1 rounded border border-border/60 bg-card/80 px-2.5 py-1.5 text-[12px]"
         >
           <div class="flex flex-wrap items-center justify-between gap-1.5 text-ink-2">
             <span>
               <span class="text-ink-muted">下发模式：</span>
               {{
                 target.config.deployMode === 'website_id'
-                  ? '按指定网站 ID 绑定上传（POST /websites/:id/https）'
-                  : '按已有证书 ID 覆盖更新并同步关联站点（POST /websites/ssl/upload）'
+                  ? '绑定到指定网站'
+                  : '覆盖已有证书并同步所有关联站点'
               }}
             </span>
             <Badge variant="outline" size="xs">仅网站 SSL</Badge>
@@ -354,7 +377,7 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
         <!-- 宝塔面板站点 SSL 摘要 -->
         <div
           v-else-if="target.targetType === 'bt_panel_site'"
-          class="space-y-1 rounded border border-border/60 bg-card/80 px-2.5 py-1.5 text-[10.5px]"
+          class="space-y-1 rounded border border-border/60 bg-card/80 px-2.5 py-1.5 text-[12px]"
         >
           <div class="flex flex-wrap items-center gap-1.5 text-ink-2">
             <span class="text-ink-muted">宝塔站点：</span>
@@ -370,17 +393,12 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
             </span>
           </div>
           <div class="font-mono-num text-ink-muted">
-            接口：{{
-              target.config.siteType === 'docker'
-                ? '/mod/docker/com/set_site_ssl'
-                : '/site?action=SetSSL'
-            }}
-            · 复用主机加密宝塔凭据（仅网站 SSL）
+            仅更新网站 SSL，不修改宝塔控制台证书。
           </div>
         </div>
 
         <!-- 最近下发指纹与时间 / 报错提示 -->
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-ink-faint">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-faint">
           <span class="font-mono-num">
             <template v-if="target.lastDeployedFingerprint">
               上次下发指纹 {{ target.lastDeployedFingerprint.slice(0, 16) }}…
@@ -394,7 +412,7 @@ function hostStatusBadge(status: string | undefined): { label: string; variant: 
 
         <div
           v-if="target.lastError"
-          class="flex items-start gap-1.5 rounded border border-[var(--ll-danger-border)] bg-status-danger-bg/80 px-2 py-1.5 text-[11px] text-status-danger"
+          class="flex items-start gap-1.5 rounded border border-[var(--ll-danger-border)] bg-status-danger-bg/80 px-2 py-1.5 text-[13px] text-status-danger"
         >
           <AlertTriangle class="mt-0.5 h-3 w-3 shrink-0" />
           <span class="break-words">{{ target.lastError }}</span>

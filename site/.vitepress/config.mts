@@ -3,7 +3,7 @@ import { defineConfig } from 'vitepress'
 export default defineConfig({
   title: 'OH Pilot',
   titleTemplate: ':title · OH Pilot',
-  description: '轻量、自托管的 Linux 多机运维面板：实时监控、Web SSH、Docker Compose 编辑回滚、多账号 DNS 与多模型 AI 排障助手。',
+  description: '自托管 Linux 多机运维面板。跨主机搜索容器和服务，查看资源趋势与异常日志，在手机上用 Web SSH 运维，统一管理 Docker、DNS 和自动证书。',
   lang: 'zh-CN',
   appearance: 'dark',
   base: '/one-host-pilot/',
@@ -24,7 +24,7 @@ export default defineConfig({
       'meta',
       {
         property: 'og:description',
-        content: '轻量、自托管的 Linux 多机运维面板，集多机监控、浏览器 Web SSH、Docker Compose、Nginx 与宝塔 / 1Panel 管理、Cloudflare / 阿里云 / 腾讯云 / DNSPod 解析以及多模型 AI 运维助手于一体。',
+        content: '自托管 Linux 多机运维面板。跨主机查找容器和服务，选中日志交给 AI 排查，在手机上使用 Web SSH。在线 Demo 提供模拟主机、DNS 与证书场景。',
       },
     ],
   ],

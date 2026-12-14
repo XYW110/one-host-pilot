@@ -62,6 +62,7 @@ html[data-skin='geist'] {
   --ds-blue-700: #0072f5;
   --ds-blue-800: #0062d1;
   --ds-blue-900: #0068d6;
+  --ll-trend: var(--ds-blue-900);
   --ds-blue-1000: #00254d;
 
   --ds-green-100: #effbef;
@@ -295,6 +296,7 @@ html.dark[data-skin='geist'] {
   --ds-blue-700: #0072f5;
   --ds-blue-800: #0062d1;
   --ds-blue-900: #5eaeff;
+  --ll-trend: #4099f6;
   --ds-blue-1000: #ebf6ff;
 
   --ds-green-100: #15261b;

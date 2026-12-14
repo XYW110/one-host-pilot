@@ -199,24 +199,24 @@ function goToHostNginx() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div class="flex min-w-0 flex-col gap-3 text-[13px] [overflow-wrap:anywhere]">
     <!-- 顶栏 -->
-    <div class="flex items-start justify-between gap-2">
-      <div class="min-w-0">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div class="min-w-0 flex-1 basis-56">
         <div class="flex flex-wrap items-center gap-1.5">
           <Globe class="h-4 w-4 shrink-0 text-marker" />
-          <h2 class="font-mono-num truncate text-[15px] font-semibold text-ink">
+          <h2 class="font-mono-num min-w-0 text-[15px] font-semibold text-ink">
             {{ endpoint.fqdn }}
           </h2>
           <InkBadge :status="healthMeta.badgeStatus" :label="healthMeta.label" size="xs" />
         </div>
 
-        <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+        <div class="mt-1 flex flex-wrap items-center gap-1.5 text-ink-muted">
           <span>所属域名：</span>
           <button
             v-if="registeredDomain"
             type="button"
-            class="font-mono-num inline-flex cursor-pointer items-center gap-0.5 font-medium text-marker underline decoration-dotted underline-offset-2 hover:text-ink"
+            class="font-mono-num inline-flex min-h-8 max-w-full cursor-pointer items-center gap-0.5 font-medium text-marker underline decoration-dotted underline-offset-2 hover:text-ink"
             @click="emit('select-domain', registeredDomain.id)"
           >
             {{ registeredDomain.domain }}
@@ -226,16 +226,15 @@ function goToHostNginx() {
             v-if="registeredDomain && isDomainExpiringSoon(registeredDomain)"
             class="text-status-danger"
           >
-            （{{ registeredDomain.daysUntilExpiry }} 天后到期）
+            （{{ registeredDomain.daysUntilExpiry < 0 ? '已过期' : `${registeredDomain.daysUntilExpiry} 天后到期` }}）
           </span>
         </div>
       </div>
 
       <div class="flex shrink-0 items-center gap-1.5">
         <Button
-          v-if="isCertificatesEnabled"
+          v-if="isCertificatesEnabled && primaryManagedCert"
           variant="outline"
-          size="xs"
           @click="requestManagedCertificate"
         >
           <ShieldCheck class="h-3.5 w-3.5 text-marker" />
@@ -244,7 +243,6 @@ function goToHostNginx() {
 
         <Button
           variant="outline"
-          size="xs"
           @click="openClaudeForEndpoint"
         >
           <MessageSquareText class="h-3.5 w-3.5 text-marker" />
@@ -256,7 +254,7 @@ function goToHostNginx() {
     <!-- 简洁故障提示 -->
     <div
       v-if="dnsOkServiceBroken"
-      class="flex items-center gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-2.5 py-2 text-xs text-status-danger"
+      class="flex items-center gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-2.5 py-2 text-status-danger"
     >
       <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
       <span>
@@ -270,7 +268,7 @@ function goToHostNginx() {
 
     <div
       v-else-if="dnsMeta.alertBanner"
-      class="flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs"
+      class="flex items-center gap-2 rounded-md border px-2.5 py-2"
       :class="
         dnsMeta.alertBanner.tone === 'danger'
           ? 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
@@ -297,7 +295,7 @@ function goToHostNginx() {
           <div class="flex items-center gap-1.5">
             <Badge variant="outline" size="xs" mono>{{ endpoint.recordType }}</Badge>
             <span
-              class="inline-flex items-center gap-1 text-xs font-medium"
+              class="inline-flex items-center gap-1 font-medium"
               :class="dnsMeta.toneClass"
             >
               <ShieldCheck v-if="dnsMeta.status === 'proxied'" class="h-3.5 w-3.5" />
@@ -311,7 +309,6 @@ function goToHostNginx() {
 
           <Button
             variant="outline"
-            size="xs"
             :disabled="isRefreshing"
             @click="handleRefreshObservation"
           >
@@ -322,7 +319,7 @@ function goToHostNginx() {
 
         <div
           v-if="probeError"
-          class="flex items-center gap-1.5 rounded border border-[var(--ll-danger-border)] bg-status-danger-bg px-2 py-1 text-[11px] text-status-danger"
+          class="flex items-center gap-1.5 rounded border border-[var(--ll-danger-border)] bg-status-danger-bg px-2 py-1 text-status-danger"
         >
           <XCircle class="h-3.5 w-3.5 shrink-0" />
           <span>{{ probeError }}</span>
@@ -330,18 +327,18 @@ function goToHostNginx() {
 
         <div class="grid grid-cols-1 gap-1.5 rounded bg-paper-2/60 p-2 sm:grid-cols-2">
           <div class="min-w-0">
-            <div class="text-[10px] text-ink-muted">{{ dnsMeta.expectedLabel }}</div>
-            <div class="font-mono-num mt-0.5 break-all text-xs font-medium text-ink">
+            <div class="text-ink-muted">{{ dnsMeta.expectedLabel }}</div>
+            <div class="font-mono-num mt-0.5 break-all font-medium text-ink">
               {{ endpoint.expectedValue || '—' }}
             </div>
-            <div v-if="dnsMeta.expectedHint" class="mt-0.5 text-[10px] text-ink-muted">
+            <div v-if="dnsMeta.expectedHint" class="mt-0.5 text-ink-muted">
               {{ dnsMeta.expectedHint }}
             </div>
           </div>
           <div class="min-w-0">
-            <div class="text-[10px] text-ink-muted">{{ dnsMeta.observedLabel }}</div>
+            <div class="text-ink-muted">{{ dnsMeta.observedLabel }}</div>
             <div
-              class="font-mono-num mt-0.5 break-all text-xs font-medium"
+              class="font-mono-num mt-0.5 break-all font-medium"
               :class="endpoint.observedValue ? dnsMeta.valueClass : 'text-ink-faint'"
             >
               {{ endpoint.observedValue ?? '缺测' }}
@@ -349,7 +346,7 @@ function goToHostNginx() {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-ink-muted">
+        <div class="flex flex-wrap items-center justify-between gap-1 text-ink-muted">
           <span>{{ endpoint.observedFrom || '控制端探测' }}</span>
           <span class="font-mono-num">
             {{ formatObservedTime(endpoint.observedAt) }}
@@ -376,10 +373,10 @@ function goToHostNginx() {
       padding="sm"
     >
       <div class="flex flex-col gap-2.5">
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
           <div class="rounded border border-ink-border-subtle bg-paper-2/55 p-2">
-            <div class="flex items-center justify-between gap-1">
-              <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="inline-flex items-center gap-1 font-medium text-ink-muted">
                 <Lock class="h-3 w-3" />
                 TLS 证书
               </span>
@@ -387,7 +384,7 @@ function goToHostNginx() {
             </div>
             <div class="mt-1.5">
               <span
-                class="font-mono-num text-[13px] font-semibold"
+                class="font-mono-num font-semibold"
                 :class="
                   endpoint.tlsDaysLeft === null
                     ? 'text-ink-faint'
@@ -396,20 +393,20 @@ function goToHostNginx() {
                       : 'text-ink'
                 "
               >
-                {{ endpoint.tlsDaysLeft !== null ? `剩余 ${formatTlsDaysLeft(endpoint.tlsDaysLeft)}` : '缺测' }}
+                {{ endpoint.tlsDaysLeft !== null && endpoint.tlsDaysLeft >= 0 ? `剩余 ${formatTlsDaysLeft(endpoint.tlsDaysLeft)}` : formatTlsDaysLeft(endpoint.tlsDaysLeft) }}
               </span>
             </div>
-            <div class="mt-1 truncate text-[10px] text-ink-muted" :title="endpoint.tlsIssuer">
+            <div class="mt-1 text-ink-muted" :title="endpoint.tlsIssuer">
               {{ endpoint.tlsIssuer || '—' }}
             </div>
-            <div class="font-mono-num text-[10px] text-ink-faint">
+            <div class="font-mono-num text-ink-faint">
               到期：{{ endpoint.tlsExpiresAt ?? '缺测' }}
             </div>
           </div>
 
           <div class="rounded border border-ink-border-subtle bg-paper-2/55 p-2">
-            <div class="flex items-center justify-between gap-1">
-              <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="inline-flex items-center gap-1 font-medium text-ink-muted">
                 <Activity class="h-3 w-3" />
                 HTTP 探活
               </span>
@@ -432,7 +429,7 @@ function goToHostNginx() {
                       : '未探测'
                     : endpoint.httpStatus >= 500
                       ? '5xx'
-                      : '正常'
+                      : endpoint.httpStatus >= 400 ? '4xx' : '正常'
                 "
                 size="xs"
               />
@@ -440,13 +437,13 @@ function goToHostNginx() {
 
             <div class="mt-1.5">
               <span
-                class="font-mono-num text-[13px] font-semibold"
+                class="font-mono-num font-semibold"
                 :class="
                   endpoint.httpStatus === null
                     ? 'text-ink-faint'
                     : endpoint.httpStatus >= 500
                       ? 'text-status-danger'
-                      : 'text-status-ok'
+                      : endpoint.httpStatus >= 400 ? 'text-status-warn' : 'text-status-ok'
                 "
               >
                 {{
@@ -474,7 +471,7 @@ function goToHostNginx() {
 
         <p
           v-if="endpoint.diagnosticNote"
-          class="rounded bg-paper-2/50 px-2.5 py-1.5 text-xs leading-relaxed text-ink-2"
+          class="rounded bg-paper-2/50 px-2.5 py-1.5 leading-relaxed text-ink-2"
         >
           {{ endpoint.diagnosticNote }}
         </p>
@@ -490,24 +487,24 @@ function goToHostNginx() {
         :status="anyDrift ? (severeDrift ? 'danger' : 'warn') : primaryManagedCert?.hasCertificate ? 'ok' : 'none'"
         padding="sm"
       >
-        <div v-if="!primaryManagedCert" class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div v-if="!primaryManagedCert" class="flex flex-wrap items-center justify-between gap-2">
           <div class="space-y-0.5">
             <div class="font-medium text-ink">尚未关联控制面托管证书</div>
-            <p class="text-[11px] text-ink-muted">
-              可一键为 <code class="font-mono-num text-ink">{{ endpoint.fqdn }}</code> 申请自动续期证书；签发绝不覆写上方只读观测。
+            <p class="text-ink-muted">
+              签发和续期不会改变上方的公网观测结果。
             </p>
           </div>
-          <Button size="xs" variant="default" @click="requestManagedCertificate">
+          <Button variant="default" @click="requestManagedCertificate">
             <ShieldCheck class="h-3 w-3" />
             <span>申请托管证书</span>
           </Button>
         </div>
 
-        <div v-else class="space-y-2.5 text-xs">
+        <div v-else class="space-y-2.5">
           <!-- 漂移告警横幅 -->
           <div
             v-if="anyDrift"
-            class="flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11.5px]"
+            class="flex items-start gap-2 rounded-md border px-2.5 py-2"
             :class="
               severeDrift
                 ? 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
@@ -519,10 +516,10 @@ function goToHostNginx() {
               <div class="font-semibold">
                 {{ endpointDrift?.drifted ? endpointDrift.label : nginxDrift?.label }}
               </div>
-              <p v-if="endpointDrift?.drifted" class="text-[11px] opacity-95">
+              <p v-if="endpointDrift?.drifted" class="opacity-95">
                 {{ endpointDrift.detail }}
               </p>
-              <p v-if="nginxDrift?.drifted" class="text-[11px] opacity-95">
+              <p v-if="nginxDrift?.drifted" class="opacity-95">
                 探针 Nginx：{{ nginxDrift.detail }}
               </p>
             </div>
@@ -531,8 +528,8 @@ function goToHostNginx() {
           <!-- 并排对照：左控制面已签发 vs 右独立只读观测 -->
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div class="rounded border border-ink-border-subtle bg-paper-2/55 p-2">
-              <div class="flex items-center justify-between gap-1">
-                <span class="inline-flex items-center gap-1 text-[10.5px] font-medium text-ink-muted">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <span class="inline-flex items-center gap-1 font-medium text-ink-muted">
                   <ShieldCheck class="h-3 w-3 text-marker" />
                   <span>控制面已签发证书</span>
                 </span>
@@ -540,7 +537,7 @@ function goToHostNginx() {
                   {{ getCertStatusMeta(primaryManagedCert.status).label }}
                 </Badge>
               </div>
-              <div class="font-mono-num mt-1.5 text-[13px] font-semibold text-ink">
+              <div class="font-mono-num mt-1.5 font-semibold text-ink">
                 <template v-if="primaryManagedCert.hasCertificate && primaryManagedCert.daysLeft !== null">
                   {{
                     primaryManagedCert.daysLeft < 0
@@ -550,17 +547,17 @@ function goToHostNginx() {
                 </template>
                 <template v-else>尚未签发</template>
               </div>
-              <div class="mt-0.5 truncate text-[10.5px] text-ink-muted" :title="primaryManagedCert.name">
+              <div class="mt-0.5 text-ink-muted" :title="primaryManagedCert.name">
                 {{ primaryManagedCert.name }} · {{ getAcmeCaShortLabel(primaryManagedCert.acmeCaProvider) }}
               </div>
-              <div class="font-mono-num text-[10px] text-ink-faint">
+              <div class="font-mono-num text-ink-faint">
                 到期：{{ primaryManagedCert.certNotAfter ? formatTimeShort(primaryManagedCert.certNotAfter) : '—' }}
               </div>
             </div>
 
             <div class="rounded border border-ink-border-subtle bg-paper-2/55 p-2">
-              <div class="flex items-center justify-between gap-1">
-                <span class="inline-flex items-center gap-1 text-[10.5px] font-medium text-ink-muted">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <span class="inline-flex items-center gap-1 font-medium text-ink-muted">
                   <Lock class="h-3 w-3" />
                   <span>独立只读 TLS 观测</span>
                 </span>
@@ -579,7 +576,7 @@ function goToHostNginx() {
                   {{ anyDrift ? '存在漂移' : endpointDrift?.label ?? '未比对' }}
                 </Badge>
               </div>
-              <div class="mt-1.5 space-y-0.5 text-[11px]">
+              <div class="mt-1.5 space-y-0.5">
                 <div class="font-mono-num flex items-center justify-between gap-2">
                   <span class="text-ink-muted">公网 HTTPS：</span>
                   <span
@@ -610,16 +607,16 @@ function goToHostNginx() {
                     }}
                   </span>
                 </div>
-                <div v-if="nginxRef?.site.tlsCertDomain" class="font-mono-num truncate text-[10px] text-ink-faint">
+                <div v-if="nginxRef?.site.tlsCertDomain" class="font-mono-num truncate text-ink-faint">
                   探针主体：{{ nginxRef.site.tlsCertDomain }}
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10.5px] text-ink-muted">
-            <span>只读观测独立采集，托管证书签发或下发绝不覆写观测值。</span>
-            <Button size="xs" variant="outline" @click="goToManagedCertificate(primaryManagedCert.id)">
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-ink-muted">
+            <span>签发和下发不会覆盖独立采集的观测值。</span>
+            <Button variant="outline" @click="goToManagedCertificate(primaryManagedCert.id)">
               <span>查看托管证书</span>
               <ArrowUpRight class="h-3 w-3" />
             </Button>
@@ -639,21 +636,21 @@ function goToHostNginx() {
         <div class="flex min-w-0 items-center gap-2">
           <Globe class="h-3.5 w-3.5 shrink-0 text-marker" />
           <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-ink-muted">域名</span>
-              <span class="font-mono-num truncate text-xs font-semibold text-ink">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-ink-muted">域名</span>
+              <span class="font-mono-num font-semibold text-ink">
                 {{ registeredDomain.domain }}
               </span>
             </div>
-            <div v-if="cleanRegistrarDisplay(registeredDomain.registrar) || hasKnownDomainExpiry(registeredDomain)" class="text-[10px] text-ink-muted">
+            <div v-if="cleanRegistrarDisplay(registeredDomain.registrar) || hasKnownDomainExpiry(registeredDomain)" class="text-ink-muted">
               {{ cleanRegistrarDisplay(registeredDomain.registrar) || '—' }}
               <template v-if="hasKnownDomainExpiry(registeredDomain)">
-                · 剩 {{ registeredDomain.daysUntilExpiry }} 天
+                · {{ registeredDomain.daysUntilExpiry < 0 ? '已过期' : `剩 ${registeredDomain.daysUntilExpiry} 天` }}
               </template>
             </div>
           </div>
         </div>
-        <Button variant="outline" size="xs" class="shrink-0" @click="emit('select-domain', registeredDomain.id)">
+        <Button variant="outline" class="shrink-0" @click="emit('select-domain', registeredDomain.id)">
           <span>查看域名</span>
           <ArrowUpRight class="h-3 w-3" />
         </Button>
@@ -666,16 +663,16 @@ function goToHostNginx() {
         <div class="flex min-w-0 items-center gap-2">
           <Layers class="h-3.5 w-3.5 shrink-0 text-marker" />
           <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-ink-muted">服务</span>
-              <span class="truncate text-xs font-semibold text-ink">{{ linkedService.name }}</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-ink-muted">服务</span>
+              <span class="font-semibold text-ink">{{ linkedService.name }}</span>
             </div>
-            <div class="text-[10px] text-ink-muted">
+            <div class="text-ink-muted">
               {{ linkedService.instances.length }} 个实例
             </div>
           </div>
         </div>
-        <Button variant="outline" size="xs" class="shrink-0" @click="goToService">
+        <Button variant="outline" class="shrink-0" @click="goToService">
           <span>服务总览</span>
           <ArrowUpRight class="h-3 w-3" />
         </Button>
@@ -688,18 +685,18 @@ function goToHostNginx() {
         <div class="flex min-w-0 items-center gap-2">
           <Server class="h-3.5 w-3.5 shrink-0 text-marker" />
           <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-ink-muted">Nginx</span>
-              <span class="truncate text-xs font-semibold text-ink">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-ink-muted">Nginx</span>
+              <span class="font-semibold text-ink">
                 {{ linkedHost?.name ?? endpoint.linkedHostId }}
               </span>
             </div>
-            <div v-if="nginxRef" class="font-mono-num truncate text-[10px] text-ink-muted">
+            <div v-if="nginxRef" class="font-mono-num truncate text-ink-muted">
               {{ nginxRef.site.rootOrUpstream }}
             </div>
           </div>
         </div>
-        <Button variant="outline" size="xs" class="shrink-0" @click="goToHostNginx">
+        <Button variant="outline" class="shrink-0" @click="goToHostNginx">
           <span>主机 Nginx</span>
           <ArrowUpRight class="h-3 w-3" />
         </Button>

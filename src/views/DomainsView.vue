@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AlertTriangle,
   ArrowUpRight,
-  CalendarClock,
-  Clock,
+  ChevronRight,
   CloudDownload,
   Globe,
   PlugZap,
   RefreshCw,
-  RotateCcw,
   Search,
-  Server,
   Settings2,
-  ShieldCheck,
+  X,
 } from 'lucide-vue-next'
-import { InkBadge, InkCard, type InkCardStatus } from '@/components/looseleaf'
-import { Badge, Button, Input, Select, Sheet, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
+import { InkBadge, InkCard } from '@/components/looseleaf'
+import { Button, Input, Select, Sheet, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
 import EndpointDetailPanel from '@/components/domains/EndpointDetailPanel.vue'
 import RegisteredDomainDetailPanel from '@/components/domains/RegisteredDomainDetailPanel.vue'
 import PluginSettingsSheet from '@/components/plugins/PluginSettingsSheet.vue'
@@ -25,13 +22,11 @@ import {
   evaluateCertificateObservationDrift,
   matchCertificatesForEndpoint,
   matchCertificatesForRegisteredDomain,
-  type CertificateObservationDrift,
 } from '@/components/certificates/certificateObservation'
 import {
   cleanRegistrarDisplay,
   formatObservedTime,
   formatTlsDaysLeft,
-  getDnsProviderBadgeClass,
   getDnsProviderShortLabel,
   getDomainDnsStatus,
   getEndpointAlertReason,
@@ -41,7 +36,7 @@ import {
   hasKnownDomainExpiry,
   isDomainExpiringSoon,
   isEndpointAttention,
-  type EndpointAlertReason,
+  PENDING_REGISTRAR_HINT,
 } from '@/components/domains/domainFormat'
 import { getCertStatusMeta, useCertificatesStore } from '@/stores/certificates'
 import { useOpsStore } from '@/stores/ops'
@@ -85,9 +80,6 @@ function parseEpFilter(raw: string): EpHealthFilter {
 
 // 默认进入「我的域名」页签，第二页签「站点观测」
 const activeTab = ref<DomainsTab>('domains')
-const selectedDomainId = ref<string>('')
-const selectedEndpointId = ref<string>('')
-const detailDrawerOpen = ref<boolean>(false)
 const providerConfigOpen = ref<boolean>(false)
 const syncNeedsConfigHint = ref<string | null>(null)
 
@@ -96,19 +88,24 @@ const allEndpoints = computed(() => opsStore.hostnameEndpoints.value)
 const dnsAccounts = computed(() => opsStore.dnsAccounts.value)
 const allManagedCerts = computed(() => certStore.managedCertificates.value)
 
-onMounted(() => {
-  if (isDomainsEnabled.value) {
-    void opsStore.refreshDnsAccounts()
-  }
-  if (isCertificatesEnabled.value && certStore.managedCertificates.value.length === 0) {
-    void certStore.refreshCertificates()
-  }
-})
+watch(isDomainsEnabled, (enabled) => {
+  if (enabled) void opsStore.refreshDnsAccounts()
+}, { immediate: true })
 
-watch(isCertificatesEnabled, (enabled) => {
-  if (enabled && certStore.managedCertificates.value.length === 0) {
+watch(() => isDomainsEnabled.value && isCertificatesEnabled.value, (enabled) => {
+  if (enabled && !allManagedCerts.value.length && !certStore.isLoadingCertificates.value) {
     void certStore.refreshCertificates()
   }
+}, { immediate: true })
+
+const endpointsByDomain = computed(() => {
+  const byDomain = new Map<string, HostnameEndpoint[]>()
+  for (const ep of allEndpoints.value) {
+    const list = byDomain.get(ep.registeredDomainId) ?? []
+    list.push(ep)
+    byDomain.set(ep.registeredDomainId, list)
+  }
+  return byDomain
 })
 
 interface DomainCertSummary {
@@ -124,7 +121,7 @@ const domainCertSummaryMap = computed<Record<string, DomainCertSummary>>(() => {
   const certs = allManagedCerts.value
   for (const dom of allDomains.value) {
     const matched = matchCertificatesForRegisteredDomain(certs, dom)
-    const eps = opsStore.getEndpointsByDomain(dom.id)
+    const eps = endpointsByDomain.value.get(dom.id) ?? []
     let driftCount = 0
     let hasSevereDrift = false
     for (const ep of eps) {
@@ -180,42 +177,22 @@ const hasDomFilters = computed(
     domSearchQuery.value.trim() !== '',
 )
 
-function syncRouteQuery(options?: { clearSelection?: boolean }) {
-  const nextQuery: Record<string, string> = {}
-  for (const [k, v] of Object.entries(route.query)) {
-    if (k === 'tab' || k === 'filter') continue
-    if (options?.clearSelection && (k === 'domain' || k === 'endpoint')) continue
-    const str = readQueryString(v)
-    if (str) nextQuery[k] = str
+// 仅改动本页负责的参数；跳转关联资产和切换页签时必须同时释放旧的 focus。
+function syncRouteQuery(selection?: { domain?: string; endpoint?: string }) {
+  const query = { ...route.query }
+  const tab = selection?.domain ? 'domains' : selection?.endpoint ? 'endpoints' : activeTab.value
+  const filter = tab === 'endpoints' ? epHealthFilter.value : domOwnershipFilter.value
+  if (tab === 'endpoints' || filter !== 'all') query.tab = tab
+  else delete query.tab
+  if (filter === 'all') delete query.filter
+  else query.filter = filter
+  if (selection) {
+    delete query.focus
+    delete query.domain
+    delete query.endpoint
+    Object.assign(query, selection)
   }
-
-  const activeFilter =
-    activeTab.value === 'endpoints' ? epHealthFilter.value : domOwnershipFilter.value
-
-  if (activeTab.value === 'endpoints') {
-    nextQuery.tab = 'endpoints'
-  } else if (activeFilter !== 'all') {
-    nextQuery.tab = 'domains'
-  }
-
-  if (activeFilter !== 'all') {
-    nextQuery.filter = activeFilter
-  }
-
-  const changed =
-    readQueryString(route.query.tab) !== (nextQuery.tab ?? '') ||
-    readQueryString(route.query.filter) !== (nextQuery.filter ?? '') ||
-    readQueryString(route.query.domain) !== (nextQuery.domain ?? '') ||
-    readQueryString(route.query.endpoint) !== (nextQuery.endpoint ?? '')
-
-  if (changed) {
-    void router.replace({ query: nextQuery })
-  }
-}
-
-function setDomOwnershipFilter(next: DomOwnershipFilter) {
-  domOwnershipFilter.value = next
-  syncRouteQuery()
+  void router.replace({ query, hash: route.hash })
 }
 
 function resetDomFilters() {
@@ -263,11 +240,6 @@ const hasEpFilters = computed(
     epSearchQuery.value.trim() !== '',
 )
 
-function setEpHealthFilter(next: EpHealthFilter) {
-  epHealthFilter.value = next
-  syncRouteQuery()
-}
-
 function resetEpFilters() {
   epDomainFilter.value = 'all'
   epHealthFilter.value = 'all'
@@ -305,20 +277,7 @@ const filteredEndpoints = computed<HostnameEndpoint[]>(() => {
     })
 })
 
-interface EndpointCardView {
-  ep: HostnameEndpoint
-  health: ReturnType<typeof getEndpointHealthMeta>
-  cardStatus: InkCardStatus
-  reason: EndpointAlertReason
-  reasonTooltip: string
-  observedLabel: string
-  compactProbe: string
-  hostName: string
-  managedCert: ManagedCertificateDTO | null
-  certDrift: CertificateObservationDrift | null
-}
-
-const filteredEndpointCards = computed<EndpointCardView[]>(() =>
+const endpointRows = computed(() =>
   filteredEndpoints.value.map((ep) => {
     const health = getEndpointHealthMeta(ep.endpointHealth)
     const reason = getEndpointAlertReason(ep)
@@ -332,21 +291,6 @@ const filteredEndpointCards = computed<EndpointCardView[]>(() =>
           expectedHostname: ep.fqdn,
         })
       : null
-
-    const cardStatus: InkCardStatus =
-      ep.endpointHealth === 'error'
-        ? 'danger'
-        : ep.endpointHealth === 'degraded'
-          ? 'degraded'
-          : reason.isAlert
-            ? reason.tone === 'danger'
-              ? 'danger'
-              : 'degraded'
-            : certDrift?.drifted
-              ? certDrift.severity === 'danger'
-                ? 'danger'
-                : 'degraded'
-              : health.cardStatus
 
     const observedLabel = ep.observedAt?.trim() ? formatObservedTime(ep.observedAt) : '尚未探测'
     const probeParts: string[] = []
@@ -364,7 +308,6 @@ const filteredEndpointCards = computed<EndpointCardView[]>(() =>
     return {
       ep,
       health,
-      cardStatus,
       reason,
       reasonTooltip: reason.allReasons?.join('；') ?? reason.text,
       observedLabel,
@@ -376,190 +319,109 @@ const filteredEndpointCards = computed<EndpointCardView[]>(() =>
   }),
 )
 
-const stats = computed(() => {
-  const managedDomCount = allDomains.value.filter((d) => getDomainDnsStatus(d).managed).length
-  const externalDomCount = allDomains.value.length - managedDomCount
-  const expiringDomCount = allDomains.value.filter((d) => isDomainExpiringSoon(d)).length
-  const epIssues = allEndpoints.value.filter((ep) => isEndpointAttention(ep)).length
+const domainRows = computed(() => filteredDomains.value.map((domain) => {
+  const dns = getDomainDnsStatus(domain)
+  const summary = domainCertSummaryMap.value[domain.id]
+  const cert = summary?.primaryCert
   return {
-    totalDomains: allDomains.value.length,
-    managedDomCount,
-    externalDomCount,
-    expiringDomCount,
-    totalEndpoints: allEndpoints.value.length,
-    epIssues,
+    domain, dns, summary, cert,
+    certStatus: cert ? getCertStatusMeta(cert.status) : undefined,
+    registrar: cleanRegistrarDisplay(domain.registrar),
+    expiring: isDomainExpiringSoon(domain),
+    endpointCount: endpointsByDomain.value.get(domain.id)?.length ?? 0,
   }
+}))
+
+interface FilterOption {
+  value: DomOwnershipFilter | EpHealthFilter
+  label: string
+  count?: number
+}
+
+const domainFilters = computed<FilterOption[]>(() => {
+  const managed = allDomains.value.filter((d) => getDomainDnsStatus(d).managed).length
+  const expiring = allDomains.value.filter(isDomainExpiringSoon).length
+  return [
+    { value: 'all', label: '全部' },
+    { value: 'managed', label: '托管', count: managed },
+    { value: 'external', label: '外部', count: allDomains.value.length - managed },
+    ...(expiring || domOwnershipFilter.value === 'expiring'
+      ? [{ value: 'expiring' as const, label: '临期', count: expiring }]
+      : []),
+  ]
+})
+const endpointFilters = computed<FilterOption[]>(() => [
+  { value: 'all', label: '全部' },
+  { value: 'attention', label: '异常 / 告警', count: allEndpoints.value.filter(isEndpointAttention).length },
+  { value: 'ok', label: '正常' },
+])
+const isDomainTab = computed(() => activeTab.value === 'domains')
+const activeFilter = computed(() => isDomainTab.value ? domOwnershipFilter.value : epHealthFilter.value)
+const hasFilters = computed(() => isDomainTab.value ? hasDomFilters.value : hasEpFilters.value)
+const search = computed({
+  get: () => isDomainTab.value ? domSearchQuery.value : epSearchQuery.value,
+  set: (value: string) => {
+    if (isDomainTab.value) domSearchQuery.value = value
+    else epSearchQuery.value = value
+  },
 })
 
-const selectedDomain = computed<RegisteredDomain | undefined>(() =>
-  selectedDomainId.value ? opsStore.registeredDomainById(selectedDomainId.value) : undefined,
-)
-
-const selectedEndpoint = computed<HostnameEndpoint | undefined>(() =>
-  selectedEndpointId.value ? opsStore.endpointById(selectedEndpointId.value) : undefined,
-)
-
-// URL 双向同步：?tab=...&filter=... 与 ?domain=<id> / ?endpoint=<id> 深链
-watch(
-  () => route.query,
-  (query) => {
-    const qTab = readQueryString(query.tab)
-    const qFilter = readQueryString(query.filter)
-    const qDom = readQueryString(query.domain)
-    const qEp = readQueryString(query.endpoint)
-
-    // 无任何查询参数（如点击侧栏「域名资产」名称）时恢复全部未筛选默认视图
-    if (!qTab && !qFilter && !qDom && !qEp) {
-      activeTab.value = 'domains'
-      domOwnershipFilter.value = 'all'
-      epHealthFilter.value = 'all'
-      if (detailDrawerOpen.value && !hasPendingConfirm.value) {
-        detailDrawerOpen.value = false
-      }
-      return
-    }
-
-    if (qTab === 'endpoints') {
-      activeTab.value = 'endpoints'
-      epHealthFilter.value = parseEpFilter(qFilter)
-    } else if (qTab === 'domains') {
-      activeTab.value = 'domains'
-      domOwnershipFilter.value = parseDomFilter(qFilter)
-    } else if (qFilter) {
-      if (qFilter === 'attention' || qFilter === 'ok') {
-        activeTab.value = 'endpoints'
-        epHealthFilter.value = qFilter
-      } else {
-        activeTab.value = 'domains'
-        domOwnershipFilter.value = parseDomFilter(qFilter)
-      }
-    }
-
-    if (qEp) {
-      if (!qTab) activeTab.value = 'endpoints'
-      if (allEndpoints.value.some((e) => e.id === qEp)) {
-        activeTab.value = 'endpoints'
-        selectedEndpointId.value = qEp
-        detailDrawerOpen.value = true
-      }
-    } else if (qDom) {
-      if (!qTab) activeTab.value = 'domains'
-      if (allDomains.value.some((d) => d.id === qDom)) {
-        activeTab.value = 'domains'
-        selectedDomainId.value = qDom
-        detailDrawerOpen.value = true
-      }
-    } else if (detailDrawerOpen.value && !hasPendingConfirm.value) {
-      detailDrawerOpen.value = false
-    }
-  },
-  { immediate: true },
-)
-
-watch(
-  [allDomains, allEndpoints],
-  () => {
-    const qEp = readQueryString(route.query.endpoint)
-    const qDom = readQueryString(route.query.domain)
-    if (
-      qEp &&
-      (!detailDrawerOpen.value || selectedEndpointId.value !== qEp) &&
-      allEndpoints.value.some((e) => e.id === qEp)
-    ) {
-      activeTab.value = 'endpoints'
-      selectedEndpointId.value = qEp
-      detailDrawerOpen.value = true
-    } else if (
-      qDom &&
-      (!detailDrawerOpen.value || selectedDomainId.value !== qDom) &&
-      allDomains.value.some((d) => d.id === qDom)
-    ) {
-      activeTab.value = 'domains'
-      selectedDomainId.value = qDom
-      detailDrawerOpen.value = true
-    }
-  },
-)
-
-function clearUrlSelection() {
-  if (!route.query.domain && !route.query.endpoint) return
-  const nextQuery = { ...route.query }
-  delete nextQuery.domain
-  delete nextQuery.endpoint
-  if (activeTab.value === 'endpoints' && !readQueryString(nextQuery.tab)) {
-    nextQuery.tab = 'endpoints'
-  }
-  void router.replace({ query: nextQuery })
+function setFilter(value: string) {
+  if (isDomainTab.value) domOwnershipFilter.value = parseDomFilter(value)
+  else epHealthFilter.value = parseEpFilter(value)
+  syncRouteQuery()
 }
 
-function openDomainDrawer(dom: RegisteredDomain) {
-  selectedDomainId.value = dom.id
-  detailDrawerOpen.value = true
-  const nextQuery = { ...route.query }
-  delete nextQuery.endpoint
-  nextQuery.domain = dom.id
-  if (readQueryString(route.query.domain) !== dom.id || route.query.endpoint) {
-    void router.replace({ query: nextQuery })
-  }
-}
+// 全局搜索的 focus 指注册域。直接从完整数据集解析，异步到达即展示；关闭后轮询不会恢复选择。
+const focusId = computed(() => readQueryString(route.query.focus))
+const endpointId = computed(() => focusId.value ? '' : readQueryString(route.query.endpoint))
+const domainId = computed(() => focusId.value || (endpointId.value ? '' : readQueryString(route.query.domain)))
+const selectedDomain = computed(() => domainId.value ? opsStore.registeredDomainById(domainId.value) : undefined)
+const selectedEndpoint = computed(() => endpointId.value ? opsStore.endpointById(endpointId.value) : undefined)
+const selectionMissing = computed(() => Boolean((domainId.value || endpointId.value) && !selectedDomain.value && !selectedEndpoint.value))
+const outsideFilter = computed(() => isDomainTab.value
+  ? hasDomFilters.value && !filteredDomains.value.some((d) => d.id === domainId.value)
+  : hasEpFilters.value && !filteredEndpoints.value.some((e) => e.id === endpointId.value))
 
-function openEndpointDrawer(ep: HostnameEndpoint) {
-  selectedEndpointId.value = ep.id
-  detailDrawerOpen.value = true
-  const nextQuery = { ...route.query }
-  delete nextQuery.domain
-  nextQuery.endpoint = ep.id
-  if (activeTab.value === 'endpoints' && !readQueryString(nextQuery.tab)) {
-    nextQuery.tab = 'endpoints'
-  }
-  if (
-    readQueryString(route.query.endpoint) !== ep.id ||
-    route.query.domain ||
-    (activeTab.value === 'endpoints' && readQueryString(route.query.tab) !== 'endpoints')
-  ) {
-    void router.replace({ query: nextQuery })
-  }
-}
+watch(() => route.query, (query) => {
+  const tab = readQueryString(query.tab)
+  const filter = readQueryString(query.filter)
+  const endpointTab = tab === 'endpoints' || (!tab && (filter === 'attention' || filter === 'ok'))
+  if (endpointTab) epHealthFilter.value = parseEpFilter(filter)
+  else if (tab === 'domains' || filter) domOwnershipFilter.value = parseDomFilter(filter)
+  else if (!domainId.value && !endpointId.value) domOwnershipFilter.value = 'all'
+
+  // 搜索、账号、所属域名与两个页签的筛选独立保留，无需为显示详情清空列表。
+  activeTab.value = domainId.value ? 'domains' : endpointId.value || endpointTab ? 'endpoints' : 'domains'
+}, { immediate: true })
 
 function handleDrawerOpenChange(open: boolean) {
-  if (!open && hasPendingConfirm.value) return
-  detailDrawerOpen.value = open
-  if (!open) {
-    clearUrlSelection()
+  if (open || hasPendingConfirm.value || providerConfigOpen.value) return
+  const query = { ...route.query }
+  delete query.domain
+  delete query.endpoint
+  delete query.focus
+  if (!query.tab && !query.filter) {
+    if (activeTab.value === 'endpoints' || activeFilter.value !== 'all') query.tab = activeTab.value
+    if (activeFilter.value !== 'all') query.filter = activeFilter.value
   }
+  void router.replace({ query, hash: route.hash })
 }
 
-function handleTabChange(nextVal: string | number) {
-  activeTab.value = nextVal === 'endpoints' ? 'endpoints' : 'domains'
-  detailDrawerOpen.value = false
-  syncRouteQuery({ clearSelection: true })
+function handleTabChange(next: string | number) {
+  if (hasPendingConfirm.value) return
+  activeTab.value = next === 'endpoints' ? 'endpoints' : 'domains'
+  syncRouteQuery({})
 }
 
-function jumpToRegisteredDomain(domainId: string) {
-  const dom = opsStore.registeredDomainById(domainId)
-  if (!dom) return
-  activeTab.value = 'domains'
-  selectedDomainId.value = dom.id
-  detailDrawerOpen.value = true
-  const nextQuery: Record<string, string> = { domain: dom.id }
-  if (domOwnershipFilter.value !== 'all') {
-    nextQuery.tab = 'domains'
-    nextQuery.filter = domOwnershipFilter.value
-  }
-  void router.replace({ query: nextQuery })
+function jumpToRegisteredDomain(id: string) {
+  if (hasPendingConfirm.value || !opsStore.registeredDomainById(id)) return
+  syncRouteQuery({ domain: id })
 }
 
-function jumpToEndpoint(endpointId: string) {
-  const ep = opsStore.endpointById(endpointId)
-  if (!ep) return
-  activeTab.value = 'endpoints'
-  selectedEndpointId.value = ep.id
-  detailDrawerOpen.value = true
-  const nextQuery: Record<string, string> = { tab: 'endpoints', endpoint: ep.id }
-  if (epHealthFilter.value !== 'all') {
-    nextQuery.filter = epHealthFilter.value
-  }
-  void router.replace({ query: nextQuery })
+function jumpToEndpoint(id: string) {
+  if (hasPendingConfirm.value || !opsStore.endpointById(id)) return
+  syncRouteQuery({ endpoint: id })
 }
 
 function handleDiscover() {
@@ -584,18 +446,13 @@ function goToPlugins() {
   router.push('/plugins')
 }
 
-function formatNsCompact(nameservers: string[]): string {
-  if (!nameservers || nameservers.length === 0) return ''
-  if (nameservers.length === 1) return nameservers[0]
-  return `${nameservers[0]} +${nameservers.length - 1}`
-}
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-[1440px] flex-col gap-3">
+  <div class="assets space-y-3 text-[13px] text-ink">
     <!-- 插件停用状态 -->
     <template v-if="!isDomainsEnabled">
-      <header class="flex items-center gap-2 border-b border-border pb-3">
+      <header class="flex items-center gap-2">
         <Globe class="h-4 w-4 text-ink-muted" />
         <h1 class="font-hand text-[18px] font-semibold tracking-tight text-ink">域名资产</h1>
         <InkBadge status="muted" label="已停用" size="xs" />
@@ -610,13 +467,13 @@ function formatNsCompact(nameservers: string[]): string {
               </div>
               <div class="min-w-0">
                 <h2 class="text-sm font-semibold text-ink">域名资产已停用</h2>
-                <p class="mt-1 text-xs text-ink-muted">
+                <p class="mt-1 text-[13px] text-ink-muted">
                   插件已停用，历史数据已保留，主机上的服务不受影响。
                 </p>
               </div>
             </div>
             <div class="flex justify-end border-t border-border pt-2.5">
-              <Button variant="default" size="xs" @click="goToPlugins">
+              <Button variant="default" class="control" @click="goToPlugins">
                 <span>前往插件与设置启用</span>
                 <ArrowUpRight class="h-3.5 w-3.5" />
               </Button>
@@ -628,644 +485,286 @@ function formatNsCompact(nameservers: string[]): string {
 
     <!-- 正常视图 -->
     <template v-else>
-      <!-- 紧凑页头 -->
-      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <Globe class="h-4 w-4 text-foreground" />
-          <h1 class="font-hand text-[18px] font-semibold tracking-tight text-ink">域名资产</h1>
-          <span class="font-mono-num text-xs text-ink-muted">
-            {{ stats.totalDomains }} 个域名 · {{ stats.totalEndpoints }} 个站点
-          </span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="xs"
-            variant="outline"
-            :disabled="opsStore.isSyncingDomains.value"
-            @click="handleSyncProviders"
-          >
-            <RefreshCw v-if="opsStore.isSyncingDomains.value" class="h-3 w-3 animate-spin" />
-            <CloudDownload v-else class="h-3 w-3" />
-            <span>{{ opsStore.isSyncingDomains.value ? '同步中…' : '同步域名商' }}</span>
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-hand text-[19px] font-semibold tracking-tight">域名与站点</h2>
+        <div class="actions flex flex-wrap gap-2">
+          <Button class="control" :disabled="opsStore.isSyncingDomains.value" @click="handleSyncProviders">
+            <RefreshCw v-if="opsStore.isSyncingDomains.value" :size="15" class="animate-spin" />
+            <CloudDownload v-else :size="15" />
+            {{ opsStore.isSyncingDomains.value ? '同步中…' : '同步域名商' }}
           </Button>
-
-          <Button size="xs" variant="outline" @click="handleOpenProviderConfig">
-            <Settings2 class="h-3 w-3" />
-            <span>配置域名商</span>
+          <Button class="control" @click="handleOpenProviderConfig">
+            <Settings2 :size="15" /><span>配置<span class="action-object">域名商</span></span>
           </Button>
-
-          <Button
-            size="xs"
-            variant="outline"
-            :disabled="opsStore.isDiscovering.value"
-            @click="handleDiscover"
-          >
-            <RefreshCw class="h-3 w-3" :class="opsStore.isDiscovering.value ? 'animate-spin' : ''" />
-            <span>{{ opsStore.isDiscovering.value ? '扫描中…' : '扫描主机站点' }}</span>
+          <Button class="control" :disabled="opsStore.isDiscovering.value" @click="handleDiscover">
+            <RefreshCw :size="15" :class="{ 'animate-spin': opsStore.isDiscovering.value }" />
+            <span v-if="opsStore.isDiscovering.value">扫描中…</span>
+            <span v-else>扫描<span class="action-object">主机</span>站点</span>
           </Button>
         </div>
       </header>
-
-      <!-- 未配置域名商快捷提示 -->
-      <div
-        v-if="syncNeedsConfigHint"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-xs text-ink"
-      >
-        <div class="flex items-center gap-2">
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0 text-status-warn" />
-          <span>{{ syncNeedsConfigHint }}</span>
-        </div>
-        <Button size="xs" variant="outline" @click="handleOpenProviderConfig">
-          <Settings2 class="h-3 w-3" />
-          <span>配置域名商</span>
-        </Button>
+      <div v-if="syncNeedsConfigHint" role="alert"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2">
+        <AlertTriangle :size="16" class="shrink-0 text-status-warn" />
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ syncNeedsConfigHint }}</span>
+        <Button class="control" @click="handleOpenProviderConfig">配置域名商</Button>
+      </div>
+      <div v-if="selectionMissing && opsStore.hasInitialized.value" class="flex items-center justify-between gap-2 text-ink-muted">
+        <span role="status">暂未找到该{{ domainId ? '域名' : '站点' }}。</span>
+        <Button variant="ghost" class="control" @click="handleDrawerOpenChange(false)">取消定位</Button>
       </div>
 
-      <!-- 双页签：我的域名（默认） / 站点观测 -->
       <Tabs :model-value="activeTab" @update:model-value="handleTabChange">
         <TabsList variant="underline">
-          <TabsTrigger value="domains">
-            <span class="font-hand text-[13.5px]">我的域名</span>
-            <Badge variant="secondary" size="xs" mono>{{ stats.totalDomains }}</Badge>
-            <Badge v-if="stats.expiringDomCount > 0" variant="warn" size="xs" mono>
-              {{ stats.expiringDomCount }} 临期
-            </Badge>
+          <TabsTrigger value="domains" class="min-h-11">
+            <span class="text-[14px]">我的域名</span><span class="tabular-nums">{{ allDomains.length }}</span>
           </TabsTrigger>
-
-          <TabsTrigger value="endpoints">
-            <span class="font-hand text-[13.5px]">站点观测</span>
-            <Badge variant="secondary" size="xs" mono>{{ stats.totalEndpoints }}</Badge>
-            <Badge v-if="stats.epIssues > 0" variant="danger" size="xs" mono>
-              {{ stats.epIssues }} 异常
-            </Badge>
+          <TabsTrigger value="endpoints" class="min-h-11">
+            <span class="text-[14px]">站点观测</span><span class="tabular-nums">{{ allEndpoints.length }}</span>
           </TabsTrigger>
         </TabsList>
-
-        <!-- ==================== 页签一：我的域名（3 列卡片网格） ==================== -->
-        <TabsContent value="domains">
-          <div class="space-y-3">
-            <!-- 单行筛选条 -->
-            <div v-if="allDomains.length > 0" class="flex flex-wrap items-center justify-between gap-2">
-              <div
-                role="group"
-                aria-label="按 DNS 归属筛选"
-                class="inline-flex h-7 items-center rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-0.5"
-              >
-                <button
-                  type="button"
-                  class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                  :class="
-                    domOwnershipFilter === 'all'
-                      ? 'bg-card text-foreground shadow-[var(--ds-shadow-small)]'
-                      : 'text-muted-foreground hover:text-foreground'
-                  "
-                  @click="setDomOwnershipFilter('all')"
-                >
-                  全部 ({{ stats.totalDomains }})
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                  :class="
-                    domOwnershipFilter === 'managed'
-                      ? 'bg-card text-foreground shadow-[var(--ds-shadow-small)]'
-                      : 'text-muted-foreground hover:text-foreground'
-                  "
-                  @click="setDomOwnershipFilter('managed')"
-                >
-                  已托管 ({{ stats.managedDomCount }})
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                  :class="
-                    domOwnershipFilter === 'external'
-                      ? 'bg-card text-foreground shadow-[var(--ds-shadow-small)]'
-                      : 'text-muted-foreground hover:text-foreground'
-                  "
-                  @click="setDomOwnershipFilter('external')"
-                >
-                  DNS 在外部 ({{ stats.externalDomCount }})
-                </button>
-                <button
-                  v-if="stats.expiringDomCount > 0 || domOwnershipFilter === 'expiring'"
-                  type="button"
-                  class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                  :class="
-                    domOwnershipFilter === 'expiring'
-                      ? 'bg-status-warn-bg text-status-warn shadow-[var(--ds-shadow-small)]'
-                      : 'text-muted-foreground hover:text-foreground'
-                  "
-                  @click="setDomOwnershipFilter('expiring')"
-                >
-                  即将到期 ({{ stats.expiringDomCount }})
-                </button>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-1.5">
-                <Select
-                  v-if="dnsAccounts.length >= 2"
-                  v-model="domAccountFilter"
-                  :options="[
-                    { value: 'all', label: `全部账号 (${dnsAccounts.length})` },
-                    ...dnsAccounts.map((acct) => ({
-                      value: acct.id,
-                      label: `${acct.name} (${getDnsProviderShortLabel(acct.provider) || acct.provider})`,
-                    })),
-                  ]"
-                  aria-label="按域名商账号筛选"
-                  size="sm"
-                  class="min-w-[152px]"
-                />
-
-                <div class="relative w-48 sm:w-56">
-                  <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
-                  <Input v-model="domSearchQuery" size="sm" placeholder="搜索域名、账号或 NS…" class="pl-8" />
-                </div>
-                <Button v-if="hasDomFilters" size="xs" variant="ghost" @click="resetDomFilters">
-                  <RotateCcw class="h-3 w-3" />
-                  <span>重置</span>
-                </Button>
-              </div>
-            </div>
-
-            <!-- 空状态 -->
-            <InkCard v-if="allDomains.length === 0" seed="domains-empty-live" density="crisp" padding="md">
-              <div class="flex flex-col items-center justify-center gap-2.5 py-8 text-center">
-                <p class="text-sm font-semibold text-ink">暂无域名记录</p>
-                <p class="text-xs text-ink-muted">
-                  配置 Cloudflare / 阿里云 / 腾讯云 / DNSPod 凭据后一键同步域名与解析。
-                </p>
-                <div class="flex items-center gap-2">
-                  <Button size="xs" variant="default" @click="handleOpenProviderConfig">
-                    <Settings2 class="h-3 w-3" />
-                    <span>配置域名商</span>
-                  </Button>
-                  <Button size="xs" variant="outline" @click="handleDiscover">
-                    <RefreshCw class="h-3 w-3" />
-                    <span>扫描主机站点</span>
-                  </Button>
-                </div>
-              </div>
-            </InkCard>
-
-            <InkCard v-else-if="filteredDomains.length === 0" seed="domains-empty-filter" density="crisp" padding="md">
-              <div class="flex flex-col items-center justify-center gap-2 py-6 text-center">
-                <p class="text-xs text-ink-muted">没有匹配的域名。</p>
-                <Button size="xs" variant="outline" @click="resetDomFilters">清空筛选</Button>
-              </div>
-            </InkCard>
-
-            <!-- 3 列域名卡片网格 -->
-            <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              <InkCard
-                v-for="dom in filteredDomains"
-                :key="dom.id"
-                :seed="`dom-card-${dom.id}`"
-                density="crisp"
-                padding="none"
-                interactive
-                :selected="detailDrawerOpen && activeTab === 'domains' && selectedDomain?.id === dom.id"
-                :status="isDomainExpiringSoon(dom) ? 'danger' : getDomainDnsStatus(dom).managed ? 'ok' : 'none'"
-                role="button"
-                tabindex="0"
-                class="flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:h-full [&>div:last-child]:flex-1 [&>div:last-child]:flex-col"
-                :class="!getDomainDnsStatus(dom).managed && !isDomainExpiringSoon(dom) ? 'opacity-78 hover:opacity-100 bg-card/80' : ''"
-                @click="openDomainDrawer(dom)"
-                @keydown.enter.prevent="openDomainDrawer(dom)"
-                @keydown.space.prevent="openDomainDrawer(dom)"
-              >
-                <div class="flex flex-1 flex-col gap-2.5 p-3">
-                  <!-- Header: 状态点 + 域名 + DNS 归属胶囊 -->
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="flex min-w-0 items-center gap-1.5">
-                      <span
-                        class="h-2 w-2 shrink-0 rounded-full"
-                        :class="
-                          isDomainExpiringSoon(dom)
-                            ? 'bg-status-danger'
-                            : getDomainDnsStatus(dom).managed
-                              ? 'bg-status-ok'
-                              : 'bg-ink-faint'
-                        "
-                      />
-                      <h3 class="font-mono-num truncate text-[14px] font-semibold text-ink" :title="dom.domain">
-                        {{ dom.domain }}
-                      </h3>
-                    </div>
-
-                    <span
-                      class="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10.5px] font-medium leading-none"
-                      :class="getDnsProviderBadgeClass(dom)"
-                    >
-                      {{ getDomainDnsStatus(dom).badge }}
-                    </span>
-                  </div>
-
-                  <!-- 次行：所属账号 / 注册商 + 外部 DNS 说明 -->
-                  <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-ink-muted">
-                    <span
-                      v-if="getDomainDnsStatus(dom).managed && dom.providerAccountName"
-                      class="rounded bg-muted/75 px-1.5 py-0.5 text-[10.5px] font-medium text-ink-2"
-                    >
-                      {{ dom.providerAccountName }}
-                    </span>
-                    <span v-if="cleanRegistrarDisplay(dom.registrar)">
-                      {{ cleanRegistrarDisplay(dom.registrar) }}
-                    </span>
-                    <template v-if="!getDomainDnsStatus(dom).managed && getDomainDnsStatus(dom).hint">
-                      <span v-if="cleanRegistrarDisplay(dom.registrar)" class="text-ink-faint">·</span>
-                      <span class="text-ink-2">{{ getDomainDnsStatus(dom).hint }}</span>
-                    </template>
-                    <template v-if="hasKnownDomainExpiry(dom)">
-                      <span class="text-ink-faint">·</span>
-                      <span
-                        class="font-mono-num inline-flex items-center gap-1"
-                        :class="isDomainExpiringSoon(dom) ? 'font-semibold text-status-danger' : ''"
-                      >
-                        <CalendarClock class="h-3 w-3" />
-                        剩 {{ dom.daysUntilExpiry }} 天
-                      </span>
-                    </template>
-                  </div>
-
-                  <!-- 真实 NS 摘要 & 托管证书联动状态 -->
-                  <div class="min-h-0 flex-1 space-y-1.5">
-                    <div
-                      v-if="dom.nameservers.length > 0"
-                      class="font-mono-num flex items-center gap-1.5 truncate rounded border border-border/60 bg-muted/25 px-2 py-1 text-[11px] text-ink-2"
-                      :title="dom.nameservers.join(', ')"
-                    >
-                      <Server class="h-3 w-3 shrink-0 text-ink-faint" />
-                      <span class="truncate">{{ formatNsCompact(dom.nameservers) }}</span>
-                    </div>
-
-                    <div
-                      v-if="isCertificatesEnabled"
-                      class="flex flex-wrap items-center justify-between gap-1.5 rounded border border-border/60 bg-muted/15 px-2 py-1 text-[10.5px]"
-                    >
-                      <template v-if="domainCertSummaryMap[dom.id]?.primaryCert">
-                        <div class="flex min-w-0 flex-wrap items-center gap-1">
-                          <ShieldCheck class="h-3 w-3 shrink-0 text-ink-muted" />
-                          <button
-                            type="button"
-                            class="min-w-0 cursor-pointer truncate font-medium text-ink hover:text-marker hover:underline"
-                            :title="`查看托管证书 ${domainCertSummaryMap[dom.id]?.primaryCert?.name}`"
-                            @click.stop="goToManagedCertificate(domainCertSummaryMap[dom.id]!.primaryCert!.id)"
-                          >
-                            {{ domainCertSummaryMap[dom.id]!.primaryCert!.name }}
-                          </button>
-                          <Badge
-                            :variant="getCertStatusMeta(domainCertSummaryMap[dom.id]!.primaryCert!.status).variant"
-                            size="xs"
-                          >
-                            <template v-if="domainCertSummaryMap[dom.id]!.primaryCert!.daysLeft !== null">
-                              {{
-                                domainCertSummaryMap[dom.id]!.primaryCert!.daysLeft! < 0
-                                  ? '已过期'
-                                  : `剩 ${domainCertSummaryMap[dom.id]!.primaryCert!.daysLeft} 天`
-                              }}
-                            </template>
-                            <template v-else>
-                              {{ getCertStatusMeta(domainCertSummaryMap[dom.id]!.primaryCert!.status).label }}
-                            </template>
-                          </Badge>
-                          <Badge
-                            v-if="domainCertSummaryMap[dom.id]!.certCount > 1"
-                            variant="secondary"
-                            size="xs"
-                            mono
-                          >
-                            +{{ domainCertSummaryMap[dom.id]!.certCount - 1 }}
-                          </Badge>
-                        </div>
-                        <Badge
-                          v-if="domainCertSummaryMap[dom.id]!.driftCount > 0"
-                          :variant="domainCertSummaryMap[dom.id]!.hasSevereDrift ? 'danger' : 'warn'"
-                          size="xs"
-                        >
-                          观测漂移 {{ domainCertSummaryMap[dom.id]!.driftCount }}
-                        </Badge>
-                      </template>
-                      <template v-else>
-                        <span class="inline-flex items-center gap-1 text-ink-muted">
-                          <ShieldCheck class="h-3 w-3 shrink-0 text-ink-faint" />
-                          <span>未绑定托管证书</span>
-                        </span>
-                        <button
-                          type="button"
-                          class="inline-flex cursor-pointer items-center gap-0.5 font-medium text-marker hover:text-ink hover:underline"
-                          @click.stop="requestManagedCertForDomain(dom)"
-                        >
-                          <span>申请托管证书</span>
-                          <ArrowUpRight class="h-3 w-3" />
-                        </button>
-                      </template>
-                    </div>
-                  </div>
-
-                  <!-- Footer: 统计 + 操作入口 -->
-                  <div class="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]">
-                    <div class="font-mono-num flex items-center gap-2 text-ink-muted">
-                      <span v-if="getDomainDnsStatus(dom).managed" class="font-medium text-ink">
-                        {{ dom.recordCount ?? 0 }} 条解析
-                      </span>
-                      <span v-if="opsStore.getEndpointsByDomain(dom.id).length > 0">
-                        {{ opsStore.getEndpointsByDomain(dom.id).length }} 个站点
-                      </span>
-                    </div>
-
-                    <span class="inline-flex items-center gap-0.5 font-medium text-marker">
-                      {{ getDomainDnsStatus(dom).managed ? '管理解析 →' : '详情 →' }}
-                    </span>
-                  </div>
-                </div>
-              </InkCard>
-            </div>
+        <div v-if="isDomainTab ? allDomains.length : allEndpoints.length" class="toolbar mt-3">
+          <div class="states" role="group" :aria-label="isDomainTab ? '按 DNS 归属或到期时间筛选' : '按站点健康状态筛选'">
+            <button v-for="opt in isDomainTab ? domainFilters : endpointFilters" :key="opt.value" type="button"
+              :aria-pressed="activeFilter === opt.value" @click="setFilter(opt.value)">
+              {{ opt.label }}
+              <strong v-if="opt.count !== undefined" class="tabular-nums"
+                :class="{ 'text-status-warn': opt.value === 'expiring' && opt.count, 'text-status-danger': opt.value === 'attention' && opt.count }">
+                {{ opt.count }}
+              </strong>
+            </button>
           </div>
+          <div class="search relative min-w-0 flex-1">
+            <Search class="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-ink-muted" :size="15" />
+            <Input v-model="search" type="search" class="control pl-[34px]"
+              :aria-label="isDomainTab ? '搜索域名、账号或 NS' : '搜索站点域名、主机或 IP'"
+              :placeholder="isDomainTab ? '搜索域名、账号或 NS…' : '搜索站点、主机或 IP…'" />
+          </div>
+          <Select v-if="isDomainTab && dnsAccounts.length >= 2" v-model="domAccountFilter" size="default"
+            :options="[
+              { value: 'all', label: '全部账号' },
+              ...dnsAccounts.map((acct) => ({ value: acct.id, label: `${acct.name} (${getDnsProviderShortLabel(acct.provider) || acct.provider})` })),
+            ]"
+            aria-label="按域名商账号筛选" class="control scope min-w-0" content-class="max-w-[92vw] max-sm:[&_[role=option]]:min-h-11" />
+          <Select v-else-if="!isDomainTab && allDomains.length > 1" v-model="epDomainFilter" size="default"
+            :options="[{ value: 'all', label: '全部域名' }, ...allDomains.map((dom) => ({ value: dom.id, label: dom.domain }))]"
+            aria-label="按所属域名筛选" class="control scope min-w-0" content-class="max-w-[92vw] max-sm:[&_[role=option]]:min-h-11" />
+        </div>
+        <div v-if="hasFilters" class="mt-2 flex items-center gap-2 text-ink-muted">
+          <span role="status">匹配 {{ isDomainTab ? `${filteredDomains.length} 个域名` : `${filteredEndpoints.length} 个站点` }}</span>
+          <Button variant="ghost" class="control" @click="isDomainTab ? resetDomFilters() : resetEpFilters()">
+            <X :size="14" />清空筛选
+          </Button>
+        </div>
+
+        <TabsContent value="domains">
+          <InkCard v-if="!filteredDomains.length" seed="domains-empty" class="py-8 text-center text-ink-muted">
+            <p v-if="!opsStore.hasInitialized.value">正在加载域名…</p>
+            <p v-else-if="allDomains.length">没有匹配的域名。</p>
+            <p v-else>暂无域名。配置域名商后可同步域名与解析，也可以扫描主机站点。</p>
+          </InkCard>
+          <InkCard v-else seed="domains-list" padding="none">
+            <table class="domain-list w-full table-fixed text-left" aria-label="注册域名列表">
+              <thead>
+                <tr>
+                  <th scope="col">域名</th>
+                  <th scope="col" class="w-[22%]">DNS / 账号</th>
+                  <th scope="col" class="w-[15%]">解析 / 站点</th>
+                  <th scope="col" class="w-[16%]">域名到期</th>
+                  <th v-if="isCertificatesEnabled" scope="col" class="w-[18%]">托管证书</th>
+                  <th scope="col" class="w-10"><span class="sr-only">详情</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="{ domain, dns, registrar, expiring, endpointCount, cert, certStatus, summary } in domainRows"
+                  :key="domain.id" :data-focus-id="domain.id" :class="{ 'bg-muted': domainId === domain.id }"
+                  @click="jumpToRegisteredDomain(domain.id)">
+                  <td class="identity">
+                    <button type="button" class="domain-name" :title="domain.domain"
+                      :aria-label="`${domain.domain} · ${dns.managed ? '管理解析' : '查看域名详情'}`"
+                      @click.stop="jumpToRegisteredDomain(domain.id)">{{ domain.domain }}</button>
+                    <span v-if="domain.syncError" class="flex items-center gap-1 text-status-warn" :title="domain.syncError">
+                      <AlertTriangle :size="13" />同步告警
+                    </span>
+                    <span v-else-if="registrar" class="registrar block truncate text-ink-muted" :title="registrar">{{ registrar }}</span>
+                  </td>
+                  <td class="dns" :title="[dns.hint, ...domain.nameservers].filter(Boolean).join(' · ')">
+                    <span class="block truncate" :class="{ 'text-ink-muted': !dns.managed }">{{ dns.badge }}</span>
+                    <span class="block truncate text-ink-muted" :title="dns.managed ? domain.providerAccountName : dns.hint">
+                      {{ dns.managed ? domain.providerAccountName : '外部 DNS' }}
+                    </span>
+                  </td>
+                  <td class="counts text-ink-2 tabular-nums">
+                    <span v-if="dns.managed">{{ domain.recordCount ?? 0 }} 条解析</span>
+                    <span class="block text-ink-muted">{{ endpointCount }} 个站点</span>
+                  </td>
+                  <td class="expiry tabular-nums" :class="expiring ? 'font-medium text-status-danger' : 'text-ink-2'">
+                    <template v-if="hasKnownDomainExpiry(domain)">
+                      <span class="block">{{ domain.expiresAt }}</span>
+                      <span class="inline-flex items-center gap-1" :class="{ 'text-ink-muted': !expiring }">
+                        <AlertTriangle v-if="expiring" :size="13" />
+                        {{ domain.daysUntilExpiry < 0 ? '已过期' : `剩 ${domain.daysUntilExpiry} 天` }}
+                      </span>
+                    </template>
+                    <span v-else class="text-ink-muted">{{ PENDING_REGISTRAR_HINT }}</span>
+                  </td>
+                  <td v-if="isCertificatesEnabled" class="certificate">
+                    <button v-if="cert && certStatus" type="button" class="cert-link" :title="`查看托管证书 ${cert.name}`"
+                      :aria-label="`查看托管证书 ${cert.name}`" @click.stop="goToManagedCertificate(cert.id)">
+                      <span class="inline-flex items-center gap-1" :class="{
+                        'text-status-danger': certStatus.variant === 'danger' || (cert.daysLeft !== null && cert.daysLeft < 0),
+                        'text-status-warn': certStatus.variant === 'warn',
+                      }">
+                        <span class="cert-prefix">证书</span>
+                        {{ cert.daysLeft !== null && certStatus.variant === 'ok' ? formatTlsDaysLeft(cert.daysLeft) : certStatus.label }}
+                        <span v-if="summary && summary.certCount > 1">+{{ summary.certCount - 1 }}</span>
+                        <ArrowUpRight :size="13" />
+                      </span>
+                      <span v-if="summary?.driftCount" class="block" :class="summary.hasSevereDrift ? 'text-status-danger' : 'text-status-warn'">
+                        观测漂移 {{ summary.driftCount }}
+                      </span>
+                    </button>
+                    <button v-else type="button" class="cert-link" :aria-label="`为 ${domain.domain} 申请托管证书`"
+                      @click.stop="requestManagedCertForDomain(domain)">
+                      <span class="inline-flex items-center gap-1">申请证书<ArrowUpRight :size="13" /></span>
+                    </button>
+                  </td>
+                  <td class="arrow text-ink-muted"><ChevronRight :size="16" /></td>
+                </tr>
+              </tbody>
+            </table>
+          </InkCard>
         </TabsContent>
 
-        <!-- ==================== 页签二：站点观测（3 列卡片网格） ==================== -->
         <TabsContent value="endpoints">
-          <div class="space-y-3">
-            <!-- 单行筛选条 -->
-            <div v-if="allEndpoints.length > 0" class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <div
-                  role="group"
-                  aria-label="按站点健康状态筛选"
-                  class="inline-flex h-7 items-center rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-0.5"
-                >
-                  <button
-                    type="button"
-                    class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                    :class="
-                      epHealthFilter === 'all'
-                        ? 'bg-card text-foreground shadow-[var(--ds-shadow-small)]'
-                        : 'text-muted-foreground hover:text-foreground'
-                    "
-                    @click="setEpHealthFilter('all')"
-                  >
-                    全部 ({{ stats.totalEndpoints }})
-                  </button>
-                  <button
-                    type="button"
-                    class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                    :class="
-                      epHealthFilter === 'attention'
-                        ? 'bg-status-danger-bg text-status-danger shadow-[var(--ds-shadow-small)]'
-                        : 'text-muted-foreground hover:text-foreground'
-                    "
-                    @click="setEpHealthFilter('attention')"
-                  >
-                    异常 / 告警 ({{ stats.epIssues }})
-                  </button>
-                  <button
-                    type="button"
-                    class="inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-[4px] px-2 text-[11px] font-medium transition-colors"
-                    :class="
-                      epHealthFilter === 'ok'
-                        ? 'bg-card text-foreground shadow-[var(--ds-shadow-small)]'
-                        : 'text-muted-foreground hover:text-foreground'
-                    "
-                    @click="setEpHealthFilter('ok')"
-                  >
-                    正常
-                  </button>
-                </div>
-
-                <Select
-                  v-if="allDomains.length > 1"
-                  v-model="epDomainFilter"
-                  :options="[
-                    { value: 'all', label: '全部域名' },
-                    ...allDomains.map((dom) => ({ value: dom.id, label: dom.domain })),
-                  ]"
-                  aria-label="按所属域名筛选"
-                  size="sm"
-                  class="min-w-[152px]"
-                />
+          <InkCard v-if="!filteredEndpoints.length" seed="endpoints-empty" class="py-8 text-center text-ink-muted">
+            <p v-if="!opsStore.hasInitialized.value">正在加载站点…</p>
+            <p v-else-if="allEndpoints.length">没有匹配的站点。</p>
+            <p v-else>暂无站点观测记录。扫描主机站点后可查看 DNS、TLS 和 HTTP 状态。</p>
+          </InkCard>
+          <InkCard v-else seed="endpoints-list" padding="none">
+            <div class="endpoint-list">
+              <div class="ep-row ep-heading" aria-hidden="true">
+                <span>站点 / 主机</span><span>健康状态</span><span>观测结果</span><span>上次检查</span>
               </div>
-
-              <div class="flex items-center gap-1.5">
-                <div class="relative w-48 sm:w-56">
-                  <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
-                  <Input v-model="epSearchQuery" size="sm" placeholder="搜索站点域名或 IP…" class="pl-8" />
-                </div>
-                <Button v-if="hasEpFilters" size="xs" variant="ghost" @click="resetEpFilters">
-                  <RotateCcw class="h-3 w-3" />
-                  <span>重置</span>
-                </Button>
-              </div>
+              <button v-for="row in endpointRows" :key="row.ep.id" type="button" class="ep-row"
+                :class="{ 'bg-muted': endpointId === row.ep.id }" @click="jumpToEndpoint(row.ep.id)">
+                <span class="identity min-w-0">
+                  <span class="block truncate text-[14px] font-semibold" :title="row.ep.fqdn">{{ row.ep.fqdn }}</span>
+                  <span class="block truncate text-ink-muted" :title="row.hostName">{{ row.ep.recordType }} · {{ row.hostName }}</span>
+                </span>
+                <InkBadge class="health justify-self-start" :status="row.health.badgeStatus" :label="row.health.label" />
+                <span class="observation min-w-0">
+                  <span class="flex items-center gap-1.5" :title="row.reasonTooltip" :class="{
+                    'text-status-danger': row.reason.tone === 'danger', 'text-status-warn': row.reason.tone === 'warn',
+                  }">
+                    <AlertTriangle v-if="row.reason.isAlert" :size="14" class="shrink-0" />
+                    <span>{{ row.reason.text }}</span>
+                    <span v-if="row.reason.extraCount" class="shrink-0">+{{ row.reason.extraCount }} 项</span>
+                  </span>
+                  <span v-if="row.compactProbe" class="block text-ink-muted">{{ row.compactProbe }}</span>
+                  <span v-if="row.managedCert && row.certDrift?.drifted" class="block" :title="row.certDrift.detail"
+                    :class="row.certDrift.severity === 'danger' ? 'text-status-danger' : 'text-status-warn'">
+                    TLS 观测漂移 · 托管 {{ formatTlsDaysLeft(row.managedCert.daysLeft) }} / 观测 {{ formatTlsDaysLeft(row.ep.tlsDaysLeft) }}
+                  </span>
+                </span>
+                <span class="observed text-ink-muted tabular-nums">
+                  <span class="block">{{ row.observedLabel }}</span>
+                  <span v-if="row.managedCert && !row.certDrift?.drifted && row.managedCert.daysLeft !== null" :title="row.managedCert.name">
+                    托管证书 {{ formatTlsDaysLeft(row.managedCert.daysLeft) }}
+                  </span>
+                </span>
+                <ChevronRight :size="16" class="arrow text-ink-muted" />
+              </button>
             </div>
-
-            <!-- 空状态 -->
-            <InkCard v-if="allEndpoints.length === 0" seed="endpoints-empty-live" density="crisp" padding="md">
-              <div class="flex flex-col items-center justify-center gap-2 py-8 text-center">
-                <p class="text-sm font-semibold text-ink">暂无站点观测记录</p>
-                <Button size="xs" variant="outline" :disabled="opsStore.isDiscovering.value" @click="handleDiscover">
-                  <RefreshCw class="h-3 w-3" :class="opsStore.isDiscovering.value ? 'animate-spin' : ''" />
-                  <span>扫描主机站点</span>
-                </Button>
-              </div>
-            </InkCard>
-
-            <InkCard v-else-if="filteredEndpoints.length === 0" seed="endpoints-empty-filter" density="crisp" padding="md">
-              <div class="flex flex-col items-center justify-center gap-2 py-6 text-center">
-                <p class="text-xs text-ink-muted">没有匹配的站点。</p>
-                <Button size="xs" variant="outline" @click="resetEpFilters">清空筛选</Button>
-              </div>
-            </InkCard>
-
-            <!-- 3 列站点卡片网格 -->
-            <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              <InkCard
-                v-for="card in filteredEndpointCards"
-                :key="card.ep.id"
-                :seed="`ep-card-${card.ep.id}`"
-                density="crisp"
-                padding="none"
-                interactive
-                :selected="detailDrawerOpen && activeTab === 'endpoints' && selectedEndpoint?.id === card.ep.id"
-                :status="card.cardStatus"
-                role="button"
-                tabindex="0"
-                class="flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:h-full [&>div:last-child]:flex-1 [&>div:last-child]:flex-col"
-                @click="openEndpointDrawer(card.ep)"
-                @keydown.enter.prevent="openEndpointDrawer(card.ep)"
-                @keydown.space.prevent="openEndpointDrawer(card.ep)"
-              >
-                <div class="flex flex-1 flex-col gap-2.5 p-3">
-                  <!-- 首行视觉焦点：站点名 + 状态胶囊 + 具体告警原因（完整 IP 留到详情抽屉） -->
-                  <div class="flex flex-col gap-1.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <h3
-                        class="font-mono-num min-w-0 flex-1 truncate text-[13.5px] font-semibold text-ink"
-                        :title="card.ep.fqdn"
-                      >
-                        {{ card.ep.fqdn }}
-                      </h3>
-
-                      <InkBadge
-                        :status="card.health.badgeStatus"
-                        :label="card.health.label"
-                        size="xs"
-                        class="shrink-0 whitespace-nowrap"
-                      />
-                    </div>
-
-                    <div
-                      v-if="card.reason.isAlert"
-                      class="flex min-w-0 items-center gap-1.5 rounded border px-2 py-1 text-[12px] leading-snug"
-                      :class="
-                        card.reason.tone === 'danger'
-                          ? 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
-                          : 'border-[var(--ll-warn-border)] bg-status-warn-bg text-status-warn'
-                      "
-                      :title="card.reasonTooltip"
-                    >
-                      <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-                      <span class="min-w-0 flex-1 truncate font-medium">{{ card.reason.text }}</span>
-                      <span
-                        v-if="card.reason.extraCount"
-                        class="font-mono-num shrink-0 whitespace-nowrap rounded border border-current/25 px-1 py-0.5 text-[10px] font-medium leading-none"
-                      >
-                        +{{ card.reason.extraCount }} 项
-                      </span>
-                    </div>
-
-                    <p
-                      v-else
-                      class="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-snug"
-                      :class="card.reason.tone === 'ok' ? 'text-ink-2' : 'text-ink-muted'"
-                      :title="card.reason.text"
-                    >
-                      <span
-                        class="h-1.5 w-1.5 shrink-0 rounded-full"
-                        :class="card.reason.tone === 'ok' ? 'bg-status-ok' : 'bg-ink-faint'"
-                      />
-                      <span class="font-mono-num min-w-0 flex-1 truncate">{{ card.reason.text }}</span>
-                    </p>
-
-                    <!-- 托管证书 vs 只读观测漂移高亮 -->
-                    <div
-                      v-if="isCertificatesEnabled && card.managedCert && card.certDrift?.drifted"
-                      class="flex min-w-0 items-center gap-1.5 rounded border px-2 py-1 text-[11px] leading-snug"
-                      :class="
-                        card.certDrift.severity === 'danger'
-                          ? 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
-                          : 'border-[var(--ll-warn-border)] bg-status-warn-bg text-status-warn'
-                      "
-                      :title="card.certDrift.detail"
-                    >
-                      <ShieldCheck class="h-3.5 w-3.5 shrink-0" />
-                      <span class="font-mono-num min-w-0 flex-1 truncate font-medium">
-                        TLS 观测漂移 · 控制面
-                        {{
-                          card.managedCert.daysLeft === null
-                            ? '未签发'
-                            : card.managedCert.daysLeft < 0
-                              ? `已过期 ${Math.abs(card.managedCert.daysLeft)} 天`
-                              : `${card.managedCert.daysLeft} 天`
-                        }}
-                        / 观测
-                        {{
-                          card.ep.tlsDaysLeft === null
-                            ? '缺测'
-                            : card.ep.tlsDaysLeft < 0
-                              ? `已过期 ${Math.abs(card.ep.tlsDaysLeft)} 天`
-                              : `${card.ep.tlsDaysLeft} 天`
-                        }}
-                      </span>
-                    </div>
-                  </div>
-
-                  <!-- 第二行：上次检查时间 +（告警卡）紧凑 HTTP/TLS 速览，绝不竖排挤压 -->
-                  <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-ink-muted">
-                    <div class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-                      <Clock class="h-3 w-3 shrink-0 text-ink-faint" />
-                      <span class="shrink-0 whitespace-nowrap">上次检查</span>
-                      <span class="font-mono-num shrink-0 whitespace-nowrap text-ink-2">
-                        {{ card.observedLabel }}
-                      </span>
-                    </div>
-
-                    <span
-                      v-if="card.compactProbe"
-                      class="font-mono-num shrink-0 whitespace-nowrap text-[10.5px] text-ink-muted"
-                    >
-                      {{ card.compactProbe }}
-                    </span>
-                  </div>
-
-                  <!-- 底栏：关联主机 + 记录类型 + 托管证书摘要 + 详情入口 -->
-                  <div class="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-ink-muted">
-                    <div class="flex min-w-0 items-center gap-1.5">
-                      <span class="truncate" :title="card.hostName">
-                        {{ card.hostName }}
-                      </span>
-                      <Badge variant="outline" size="xs" mono class="shrink-0 whitespace-nowrap">
-                        {{ card.ep.recordType }}
-                      </Badge>
-                      <Badge
-                        v-if="isCertificatesEnabled && card.managedCert && !card.certDrift?.drifted && card.managedCert.daysLeft !== null"
-                        variant="secondary"
-                        size="xs"
-                        mono
-                        class="shrink-0 whitespace-nowrap"
-                        :title="`托管证书：${card.managedCert.name}`"
-                      >
-                        证书 {{ card.managedCert.daysLeft }}d
-                      </Badge>
-                    </div>
-                    <span class="shrink-0 whitespace-nowrap font-medium text-marker">详情 →</span>
-                  </div>
-                </div>
-              </InkCard>
-            </div>
-          </div>
+          </InkCard>
         </TabsContent>
       </Tabs>
 
-      <!-- 统一右侧滑出详情抽屉（宽抽屉，容纳权威 DNS 解析表） -->
-      <Sheet
-        :open="
-          detailDrawerOpen &&
-          ((activeTab === 'domains' && Boolean(selectedDomain)) ||
-            (activeTab === 'endpoints' && Boolean(selectedEndpoint)))
-        "
-        side="right"
-        :size="activeTab === 'domains' ? 'xl' : 'lg'"
-        :class="activeTab === 'domains' ? 'sm:max-w-2xl' : ''"
+      <Sheet :key="activeTab" :open="!providerConfigOpen && Boolean(selectedDomain || selectedEndpoint)"
+        :size="isDomainTab ? 'xl' : 'lg'" side="right" :title="isDomainTab ? '域名详情' : '站点详情'"
         :prevent-close="hasPendingConfirm"
-        :title="
-          activeTab === 'domains'
-            ? (selectedDomain?.domain ?? '域名详情')
-            : (selectedEndpoint?.fqdn ?? '站点详情')
-        "
-        @update:open="handleDrawerOpenChange"
-      >
-        <RegisteredDomainDetailPanel
-          v-if="activeTab === 'domains' && selectedDomain"
-          :domain="selectedDomain"
-          @select-endpoint="jumpToEndpoint"
-          @open-provider-config="handleOpenProviderConfig"
-        />
-        <EndpointDetailPanel
-          v-else-if="activeTab === 'endpoints' && selectedEndpoint"
-          :endpoint="selectedEndpoint"
-          @select-domain="jumpToRegisteredDomain"
-        />
+        body-class="max-sm:px-3 max-sm:[&_button]:min-h-11 max-sm:[&_input:not([type=checkbox])]:h-11 max-sm:[&_select]:h-11"
+        @update:open="handleDrawerOpenChange">
+        <p v-if="outsideFilter" class="mb-3 rounded bg-muted px-3 py-2 text-[13px] text-ink-muted">
+          当前{{ isDomainTab ? '域名' : '站点' }}不在筛选结果中。
+        </p>
+        <RegisteredDomainDetailPanel v-if="selectedDomain" :key="selectedDomain.id" :domain="selectedDomain"
+          @select-endpoint="jumpToEndpoint" @open-provider-config="handleOpenProviderConfig" />
+        <EndpointDetailPanel v-else-if="selectedEndpoint" :key="selectedEndpoint.id" :endpoint="selectedEndpoint"
+          @select-domain="jumpToRegisteredDomain" />
       </Sheet>
-
-      <!-- 全局域名商凭据配置抽屉 -->
-      <PluginSettingsSheet
-        :open="providerConfigOpen"
-        plugin-id="domains"
-        plugin-name="域名资产"
-        @update:open="providerConfigOpen = $event"
-      />
+      <PluginSettingsSheet :open="providerConfigOpen" plugin-id="domains" plugin-name="域名资产"
+        @update:open="providerConfigOpen = $event" />
     </template>
   </div>
 </template>
+
+<style scoped>
+.assets { container: assets / inline-size; }
+.control, .toolbar :deep(.control) { height: 36px; font-size: 13px; }
+.toolbar, .states, .states button { display: flex; align-items: center; gap: 8px; }
+.toolbar { flex-wrap: wrap; }
+.states { padding: 2px; gap: 2px; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; }
+.states button { height: 30px; padding: 0 12px; border-radius: 5px; cursor: pointer; color: var(--ll-ink-muted); }
+.states button:hover, .states button[aria-pressed=true] { color: var(--ll-ink); background: var(--card); }
+.states button[aria-pressed=true] { box-shadow: var(--ll-shadow-sm); font-weight: 600; }
+.search { margin-left: auto; max-width: 340px; }
+.toolbar :deep(.scope) { width: 170px; }
+.domain-list th, .ep-heading { background: var(--muted); color: var(--ll-ink-muted); font-weight: 500; }
+.domain-list th, .domain-list td { padding: 8px 12px; }
+.domain-list tbody tr, button.ep-row { border-top: 1px solid var(--border); cursor: pointer; }
+.domain-list tbody tr:hover, button.ep-row:hover { background: var(--ll-surface-hover); }
+.domain-name { display: block; max-width: 100%; text-align: left; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; cursor: pointer; }
+.domain-name:hover, .cert-link:hover { text-decoration: underline; }
+.cert-link { color: var(--ll-marker); cursor: pointer; text-align: left; min-height: 36px; }
+.cert-prefix { display: none; }
+.ep-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1.35fr) 138px 16px;
+  width: 100%; align-items: center; gap: 12px; padding: 10px 14px; text-align: left; overflow-wrap: anywhere;
+}
+.ep-heading { padding-block: 8px; }
+.assets button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@container assets (max-width: 790px) {
+  .states { width: 100%; }
+  .states button { justify-content: center; flex: 1; padding-inline: 4px; gap: 4px; }
+  .search { max-width: none; }
+  .toolbar :deep(.scope) { width: min(38%, 200px); }
+  .domain-list, .domain-list tbody { display: block; }
+  .domain-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .domain-list tbody tr {
+    position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px; align-items: center; padding: 10px 12px; overflow-wrap: anywhere;
+  }
+  .domain-list tbody tr:first-child, button.ep-row:first-of-type { border: none; }
+  .domain-list td { display: block; min-width: 0; padding: 0; }
+  .domain-list .identity { grid-area: 1 / 1; }
+  .domain-list .registrar { display: none; }
+  .domain-list .expiry { grid-area: 1 / 2; max-width: 116px; text-align: right; padding-right: 18px; font-size: 12px; }
+  .domain-list .dns { grid-area: 2 / 1; }
+  .domain-list .counts { grid-area: 2 / 2; text-align: right; }
+  .domain-list .certificate { grid-column: 1 / -1; margin-block: -5px -6px; }
+  .domain-list .arrow { position: absolute; top: 17px; right: 9px; }
+  .cert-prefix { display: inline; }
+  .cert-link { display: flex; align-items: center; gap: 12px; min-height: 42px; }
+  .ep-heading { display: none; }
+  button.ep-row { grid-template-columns: minmax(0, 1fr) auto 16px; gap: 6px 8px; padding: 12px; }
+  .ep-row .arrow { grid-area: 1 / 3; }
+  .ep-row .observation, .ep-row .observed { grid-column: 1 / -1; }
+  .ep-row .observed { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+}
+@container assets (max-width: 640px) {
+  .control, .toolbar :deep(.control) { height: 42px; }
+  .search input { font-size: 16px; }
+  .search input::placeholder { font-size: 13px; }
+  .states button { height: 38px; }
+  .actions { width: 100%; }
+  .actions .control { flex: 1; padding-inline: 6px; }
+}
+@container assets (max-width: 410px) {
+  .actions { gap: 5px; }
+  .action-object { display: none; }
+  .states button { padding-inline: 2px; }
+  .toolbar :deep(.scope) { width: 110px; padding-inline: 8px; }
+}
+</style>

@@ -227,7 +227,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
     <!-- 1Panel 接入状态与列表刷新栏 -->
     <div class="space-y-2 rounded-md border border-border/80 bg-muted/20 p-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink">
+        <span class="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
           <Boxes class="h-3.5 w-3.5 text-ink-muted" />
           <span>复用目标主机已保存的 1Panel 凭据</span>
           <Badge v-if="optionsData?.apiVersion" variant="outline" size="xs" mono>
@@ -236,7 +236,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
         </span>
 
         <div class="flex items-center gap-1.5">
-          <span v-if="loading" class="inline-flex items-center gap-1 text-[10.5px] text-ink-muted">
+          <span v-if="loading" class="inline-flex items-center gap-1 text-[12px] text-ink-muted">
             <RefreshCw class="h-3 w-3 animate-spin" />
             <span>拉取 1Panel 列表…</span>
           </span>
@@ -248,7 +248,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
               type="button"
               size="xs"
               variant="ghost"
-              class="h-5 px-1.5 text-[10.5px]"
+              class="h-5 px-1.5 text-[12px]"
               @click="fetchOptions(hostId)"
             >
               <RefreshCw class="h-2.5 w-2.5" />
@@ -261,7 +261,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
       <!-- 1Panel 插件停用提示 -->
       <div
         v-if="pluginDisabledNotice"
-        class="flex items-start gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg px-2.5 py-1.5 text-[11px] text-status-warn"
+        class="flex items-start gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg px-2.5 py-1.5 text-[13px] text-status-warn"
       >
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
@@ -272,7 +272,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
       <!-- 主机未配置 1Panel 凭据提示 -->
       <div
         v-else-if="optionsData && !optionsData.configured"
-        class="flex items-start gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg px-2.5 py-1.5 text-[11px] text-status-warn"
+        class="flex items-start gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg px-2.5 py-1.5 text-[13px] text-status-warn"
       >
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
@@ -283,38 +283,39 @@ function handleManualWebsiteIdInput(raw: string | number) {
       <!-- 拉取异常提示 -->
       <div
         v-else-if="loadError"
-        class="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ll-danger-border)] bg-status-danger-bg/80 px-2.5 py-1.5 text-[11px] text-status-danger"
+        class="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ll-danger-border)] bg-status-danger-bg/80 px-2.5 py-1.5 text-[13px] text-status-danger"
       >
         <span>{{ loadError }}</span>
-        <Button type="button" size="xs" variant="ghost" class="h-5 px-1.5 text-[10.5px]" @click="fetchOptions(hostId)">
+        <Button type="button" size="xs" variant="ghost" class="h-5 px-1.5 text-[12px]" @click="fetchOptions(hostId)">
           重试
         </Button>
       </div>
 
-      <p v-if="optionsData?.openRestyNotDetected" class="text-[10.5px] text-status-warn">
+      <p v-if="optionsData?.openRestyNotDetected" class="text-[12px] text-status-warn">
         提示：1Panel v1 未检测到 OpenResty 安装记录，网站列表可能为空，可直接手工填写网站 ID 或改用证书 ID 覆盖模式。
       </p>
-      <p class="text-[10.5px] text-ink-muted">
-        控制面拉取证书列表时严格仅提取安全元数据（ID、主域/SAN、到期时间、备注），绝不反序列化或回传 1Panel 上游私钥或 PEM 正文。
+      <p class="text-[12px] text-ink-muted">
+        列表仅显示证书摘要，不包含 1Panel 的私钥或 PEM 正文。
       </p>
     </div>
 
     <!-- 下发模式选择：按已有 sslId 覆盖 vs 按 websiteId 绑定上传 -->
     <div class="space-y-1.5">
-      <span class="block text-[11px] font-medium text-ink-muted">1Panel 网站证书下发模式</span>
+      <span class="block text-[13px] font-medium text-ink-muted">1Panel 网站证书下发模式</span>
       <div
         role="group"
         aria-label="选择 1Panel 网站证书下发模式"
-        class="grid grid-cols-1 gap-1.5 rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-1 sm:grid-cols-2"
+        class="grid grid-cols-1 gap-1.5 rounded-[6px] border border-border bg-muted p-1 sm:grid-cols-2"
       >
         <button
           type="button"
-          class="flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 text-xs font-medium transition-all"
+          class="flex min-h-[32px] cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 text-[13px] font-medium transition-all"
           :class="
             modelValue.deployMode === 'ssl_id'
-              ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]'
+              ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]'
               : 'text-ink-muted hover:text-ink'
           "
+          :aria-pressed="modelValue.deployMode === 'ssl_id'"
           @click="handleModeChange('ssl_id')"
         >
           <KeyRound class="h-3 w-3" />
@@ -322,24 +323,25 @@ function handleManualWebsiteIdInput(raw: string | number) {
         </button>
         <button
           type="button"
-          class="flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 text-xs font-medium transition-all"
+          class="flex min-h-[32px] cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 text-[13px] font-medium transition-all"
           :class="
             modelValue.deployMode === 'website_id'
-              ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]'
+              ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]'
               : 'text-ink-muted hover:text-ink'
           "
+          :aria-pressed="modelValue.deployMode === 'website_id'"
           @click="handleModeChange('website_id')"
         >
           <Globe class="h-3 w-3" />
           <span>按指定网站 ID 绑定上传</span>
         </button>
       </div>
-      <p class="text-[10.5px] text-ink-muted">
+      <p class="text-[12px] text-ink-muted">
         <template v-if="modelValue.deployMode === 'ssl_id'">
-          覆盖更新 1Panel 网站证书库中的既有记录（<code class="font-mono-num">POST /websites/ssl/upload</code>），由 1Panel 自动同步全部绑定该证书的 OpenResty 站点。
+          将覆盖原证书，所有绑定它的 OpenResty 站点都会同步更新。
         </template>
         <template v-else>
-          读取站点现有 HTTPS 策略并上传绑定新证书（<code class="font-mono-num">POST /websites/:id/https</code>），保留原有 HTTP 跳转、TLS 协议与 HSTS 配置。
+          仅为所选网站绑定新证书，保留原有 HTTP 跳转、TLS 协议与 HSTS 配置。
         </template>
       </p>
     </div>
@@ -347,8 +349,9 @@ function handleManualWebsiteIdInput(raw: string | number) {
     <!-- 模式 A: 按 sslId 覆盖更新 -->
     <div v-if="modelValue.deployMode === 'ssl_id'" class="space-y-2.5 rounded-md border border-border/80 bg-muted/15 p-2.5">
       <div v-if="certificates.length > 0" class="space-y-1">
-        <span class="block text-[11px] font-medium text-ink-muted">选择 1Panel 既有网站证书</span>
+        <span class="block text-[13px] font-medium text-ink-muted">选择 1Panel 既有网站证书</span>
         <Select
+          content-class="cert-options"
           :model-value="selectedSslSelectValue"
           :options="sslOptions"
           size="sm"
@@ -360,7 +363,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
 
       <div class="grid gap-2.5 sm:grid-cols-2">
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">1Panel 证书 ID（sslId，必填）</span>
+          <span class="text-[13px] font-medium text-ink-muted">1Panel 证书 ID（sslId，必填）</span>
           <Input
             :model-value="modelValue.sslId ? String(modelValue.sslId) : ''"
             size="sm"
@@ -372,7 +375,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
         </label>
 
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">更新备注（可选，留空保留原备注）</span>
+          <span class="text-[13px] font-medium text-ink-muted">更新备注（可选，留空保留原备注）</span>
           <Input
             :model-value="modelValue.description ?? ''"
             size="sm"
@@ -386,8 +389,9 @@ function handleManualWebsiteIdInput(raw: string | number) {
     <!-- 模式 B: 按 websiteId 绑定上传 -->
     <div v-else class="space-y-2.5 rounded-md border border-border/80 bg-muted/15 p-2.5">
       <div v-if="httpWebsites.length > 0" class="space-y-1">
-        <span class="block text-[11px] font-medium text-ink-muted">选择 1Panel OpenResty 网站</span>
+        <span class="block text-[13px] font-medium text-ink-muted">选择 1Panel OpenResty 网站</span>
         <Select
+          content-class="cert-options"
           :model-value="selectedWebsiteSelectValue"
           :options="websiteOptions"
           size="sm"
@@ -395,14 +399,14 @@ function handleManualWebsiteIdInput(raw: string | number) {
           class="w-full"
           @update:model-value="handleSelectWebsite"
         />
-        <p v-if="skippedStreamCount > 0" class="text-[10.5px] text-ink-faint">
+        <p v-if="skippedStreamCount > 0" class="text-[12px] text-ink-faint">
           已自动过滤 {{ skippedStreamCount }} 个四层代理（stream）条目，仅列出支持 HTTPS 证书绑定的网站。
         </p>
       </div>
 
       <div class="grid gap-2.5 sm:grid-cols-2">
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">1Panel 网站 ID（websiteId，必填）</span>
+          <span class="text-[13px] font-medium text-ink-muted">1Panel 网站 ID（websiteId，必填）</span>
           <Input
             :model-value="modelValue.websiteId ? String(modelValue.websiteId) : ''"
             size="sm"
@@ -414,7 +418,7 @@ function handleManualWebsiteIdInput(raw: string | number) {
         </label>
 
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">站点标识快照（可选）</span>
+          <span class="text-[13px] font-medium text-ink-muted">站点标识快照（可选）</span>
           <Input
             :model-value="modelValue.websiteName ?? ''"
             size="sm"
@@ -426,10 +430,10 @@ function handleManualWebsiteIdInput(raw: string | number) {
     </div>
 
     <!-- 安全边界说明 -->
-    <div class="flex items-start gap-1.5 rounded border border-border/70 bg-muted/20 px-2.5 py-1.5 text-[10.5px] text-ink-muted">
+    <div class="flex items-start gap-1.5 rounded border border-border/70 bg-muted/20 px-2.5 py-1.5 text-[12px] text-ink-muted">
       <ShieldCheck class="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-ok" />
       <span>
-        安全边界：严格仅面向 1Panel 网站证书接口，绝不修改 1Panel 面板自身控制台 HTTPS；删除此部署目标仅删除控制面记录，绝不删除 1Panel 证书或关闭站点 HTTPS。
+        不修改 1Panel 控制台证书。删除目标不会删除 1Panel 证书或关闭网站 HTTPS。
       </span>
     </div>
   </div>

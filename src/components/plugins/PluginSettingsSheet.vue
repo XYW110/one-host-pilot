@@ -19,21 +19,19 @@ const emit = defineEmits<{
 const opsStore = useOpsStore()
 const pluginStore = usePluginStore()
 const hasPendingConfirm = computed(() => opsStore.pendingAction.value !== null)
-const isDomainsEnabled = computed(() => pluginStore.isEnabled('domains'))
+const isDomainsEnabled = computed(() => pluginStore.hasHydrated.value && pluginStore.isEnabled('domains'))
 const isSharedDnsSheet = computed(
   () => props.pluginId === 'domains' || props.pluginId === 'certificates',
 )
 
 const title = computed(() => {
-  if (props.pluginId === 'domains' || props.pluginId === 'certificates') {
-    return '共享 DNS 账号池管理'
-  }
+  if (isSharedDnsSheet.value) return '共享 DNS 账号池'
   return props.pluginName ? `配置 · ${props.pluginName}` : '插件配置'
 })
 
 const description = computed(() => {
-  if (props.pluginId === 'domains' || props.pluginId === 'certificates') {
-    return '由「域名资产」与「自动证书」共享，支持 Cloudflare、阿里云 DNS、腾讯云 API 3.0 与 DNSPod Token。'
+  if (isSharedDnsSheet.value) {
+    return '支持 Cloudflare、阿里云 DNS、腾讯云 API 3.0 与 DNSPod Token。'
   }
   return '保存插件参数与加密凭据。'
 })
@@ -50,15 +48,27 @@ function handleSheetOpenChange(next: boolean) {
     side="right"
     :size="isSharedDnsSheet ? 'lg' : 'md'"
     :prevent-close="hasPendingConfirm"
+    class="[&_p]:text-[13px] [&_input]:text-[13px] [&_button:not([role=switch])]:text-[13px] max-md:[&_input]:min-h-[42px] max-md:[&_button:not([role=switch])]:min-h-[42px] max-md:[&_button:not([role=switch])]:min-w-[42px]"
     :title="title"
     :description="description"
     @update:open="handleSheetOpenChange"
   >
     <DnsAccountManager
       v-if="isSharedDnsSheet"
+      class="dns-settings"
       :active="open"
       :show-sync-action="isDomainsEnabled"
       layout="stack"
     />
   </Sheet>
 </template>
+
+<style scoped>
+.dns-settings, .dns-settings :deep(form label), .dns-settings :deep(.text-xs) { font-size: 13px; }
+/* Extend the touch area without stretching the shared switch track. */
+.dns-settings :deep([role=switch])::before {
+  content: '';
+  position: absolute;
+  inset: -13px -6px;
+}
+</style>

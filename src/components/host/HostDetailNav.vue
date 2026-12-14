@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, type Component } from 'vue'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { List, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import { useThemeStore } from '@/stores/theme'
 import {
   HOST_TAB_GROUPS,
@@ -29,6 +29,54 @@ const emit = defineEmits<{
 }>()
 
 const { isLooseleaf } = useThemeStore()
+const mobileNav = ref<HTMLElement>()
+const desktopNav = ref<HTMLElement>()
+let observer: ResizeObserver | undefined
+
+// Only scroll the rail: moving the document would compete with anomaly focus.
+function revealSelection() {
+  const horizontal = Boolean(mobileNav.value?.clientWidth)
+  const rail = horizontal ? mobileNav.value : desktopNav.value
+  const tab = rail?.querySelector<HTMLElement>('[aria-selected="true"]')
+  if (!rail || !tab || !rail.clientWidth) return
+  const bounds = rail.getBoundingClientRect()
+  const selected = tab.getBoundingClientRect()
+  if (horizontal && (selected.left < bounds.left || selected.right > bounds.right)) {
+    rail.scrollLeft += selected.left - bounds.left + (selected.width - bounds.width) / 2
+  } else if (!horizontal && (selected.top < bounds.top || selected.bottom > bounds.bottom)) {
+    rail.scrollTop += selected.top - bounds.top + (selected.height - bounds.height) / 2
+  }
+}
+onMounted(() => {
+  revealSelection()
+  observer = new ResizeObserver(revealSelection)
+  if (mobileNav.value) observer.observe(mobileNav.value)
+  if (desktopNav.value) observer.observe(desktopNav.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
+watch([() => props.activeTab, () => props.tabs], revealSelection, { flush: 'post' })
+
+// Arrow keys move focus only. Switching away from a live terminal must be explicit.
+function moveFocus(event: KeyboardEvent) {
+  const list = event.currentTarget as HTMLElement
+  const horizontal = list === mobileNav.value
+  const tabs = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+  const index = tabs.indexOf(event.target as HTMLButtonElement)
+  if (index < 0) return
+  let next: number
+  if (event.key === (horizontal ? 'ArrowRight' : 'ArrowDown')) next = (index + 1) % tabs.length
+  else if (event.key === (horizontal ? 'ArrowLeft' : 'ArrowUp')) next = (index + tabs.length - 1) % tabs.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = tabs.length - 1
+  else return
+  event.preventDefault()
+  tabs[next]?.focus()
+}
+
+function pickTab(event: Event) {
+  const tab = (event.target as HTMLSelectElement).value
+  if (tab) emit('select', tab)
+}
 
 function readStoredCollapsed(): boolean {
   if (typeof window === 'undefined') return false
@@ -88,68 +136,85 @@ function collapsedTooltip(tab: HostTabDefinition): string {
 </script>
 
 <template>
-  <!-- Mobile / Narrow (< lg): single-row horizontally scrollable compact pill bar -->
-  <nav
-    aria-label="主机功能导航"
-    role="tablist"
-    aria-orientation="horizontal"
-    class="flex w-full items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-border pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden"
-  >
-    <button
-      v-for="tab in tabs"
-      :key="tab.id"
-      type="button"
-      role="tab"
-      :aria-selected="isActive(tab.id)"
-      class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-xs transition-colors duration-150 select-none focus-visible:outline-none focus-visible:shadow-[var(--ds-focus-ring)]"
-      :class="
-        isLooseleaf
-          ? isActive(tab.id)
-            ? 'bg-marker/10 font-medium text-marker'
-            : 'text-ink-2 hover:bg-muted/70 hover:text-ink'
-          : isActive(tab.id)
-            ? 'bg-[var(--ds-gray-100)] font-medium text-foreground'
-            : 'text-muted-foreground hover:bg-[var(--ds-gray-alpha-100)] hover:text-foreground'
-      "
-      @click="emit('select', tab.id)"
+  <!-- 横滑栏始终保留「全部页签」，无需逐个滑到最右侧。 -->
+  <nav aria-label="主机功能导航" class="tab-strip sticky z-20 flex h-[52px] w-full items-center gap-1 border-b border-border bg-background">
+    <div
+      ref="mobileNav"
+      role="tablist"
+      aria-label="主机页签"
+      aria-orientation="horizontal"
+      class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      @keydown="moveFocus"
     >
-      <component :is="icons[tab.id]" v-if="icons[tab.id]" class="h-3.5 w-3.5 shrink-0" />
-      <span class="font-hand">{{ tab.label }}</span>
-      <span
-        v-if="showMissing(tab.id)"
+      <button
+        v-for="tab in tabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        :aria-selected="isActive(tab.id)"
+        aria-controls="host-tab-panel"
+        :aria-label="collapsedTooltip(tab)"
+        :title="tab.description"
+        :tabindex="tab.id === (activeTab || tabs[0]?.id) ? 0 : -1"
+        class="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-[13px] transition-colors duration-150 select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-selected:shadow-[inset_0_-2px_currentColor]"
         :class="
           isLooseleaf
-            ? 'rounded bg-status-warn-bg px-1 py-0.5 text-[10px] font-medium leading-none text-status-warn'
-            : 'rounded-full bg-status-warn-bg px-1.5 py-0.5 text-[10px] font-medium leading-none text-status-warn'
+            ? isActive(tab.id)
+              ? 'bg-marker/10 font-medium text-marker'
+              : 'text-ink-2 hover:bg-muted/70 hover:text-ink'
+            : isActive(tab.id)
+              ? 'bg-[var(--ds-gray-100)] font-medium text-foreground'
+              : 'text-muted-foreground hover:bg-[var(--ds-gray-alpha-100)] hover:text-foreground'
         "
+        @click="emit('select', tab.id)"
       >
-        缺测
-      </span>
-      <span
-        v-else-if="showCount(tab.id)"
-        class="font-mono-num rounded-full px-1.5 py-0.5 text-[10px] leading-none"
-        :class="
-          getCounter(tab.id).alert
-            ? 'bg-status-danger-bg font-semibold text-status-danger'
-            : isLooseleaf
-              ? isActive(tab.id)
-                ? 'bg-marker/15 text-marker'
-                : 'bg-muted/80 text-ink-muted'
-              : isActive(tab.id)
-                ? 'border border-border bg-card text-foreground'
-                : 'bg-[var(--ds-gray-100)] text-muted-foreground'
-        "
-      >
-        {{ getCounter(tab.id).count }}
-      </span>
-    </button>
+        <component :is="icons[tab.id]" v-if="icons[tab.id]" class="h-3.5 w-3.5 shrink-0" />
+        <span class="font-hand">{{ isActive(tab.id) ? tab.label : tab.shortLabel }}</span>
+        <span
+          v-if="showMissing(tab.id)"
+          :class="
+            isLooseleaf
+              ? 'rounded bg-status-warn-bg px-1 py-0.5 text-[10px] font-medium leading-none text-status-warn'
+              : 'rounded-full bg-status-warn-bg px-1.5 py-0.5 text-[10px] font-medium leading-none text-status-warn'
+          "
+        >
+          缺测
+        </span>
+        <span
+          v-else-if="showCount(tab.id)"
+          class="font-mono-num rounded-full px-1.5 py-0.5 text-[10px] leading-none"
+          :class="
+            getCounter(tab.id).alert
+              ? 'bg-status-danger-bg font-semibold text-status-danger'
+              : isLooseleaf
+                ? isActive(tab.id)
+                  ? 'bg-marker/15 text-marker'
+                  : 'bg-muted/80 text-ink-muted'
+                : isActive(tab.id)
+                  ? 'border border-border bg-card text-foreground'
+                  : 'bg-[var(--ds-gray-100)] text-muted-foreground'
+          "
+        >
+          {{ getCounter(tab.id).count }}
+        </span>
+      </button>
+    </div>
+    <label class="relative grid size-[42px] shrink-0 place-items-center rounded-md border border-border bg-card text-ink focus-within:ring-2 focus-within:ring-ring/40" title="全部页签">
+      <List :size="17" aria-hidden="true" />
+      <select class="absolute inset-0 size-full cursor-pointer text-base opacity-0" aria-label="全部页签" :value="activeTab" @change="pickTab">
+        <option v-if="!activeTab" value="" disabled>选择页签</option>
+        <optgroup v-for="section in groupedSections" :key="section.id" :label="section.label">
+          <option v-for="tab in section.items" :key="tab.id" :value="tab.id">{{ collapsedTooltip(tab) }}</option>
+        </optgroup>
+      </select>
+    </label>
   </nav>
 
-  <!-- Desktop (>= lg): lightweight collapsible grouped left rail -->
   <aside
+    ref="desktopNav"
     aria-label="主机功能导航"
-    class="hidden shrink-0 transition-[width] duration-200 ease-out [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:sticky lg:top-[84px] lg:flex lg:max-h-[calc(100vh-104px)] lg:flex-col lg:self-start lg:overflow-y-auto lg:border-r lg:border-border lg:pr-3"
-    :class="collapsed ? 'lg:w-[48px]' : 'lg:w-[188px]'"
+    class="tab-rail sticky hidden shrink-0 flex-col self-start overflow-y-auto border-r border-border pr-3 transition-[width] duration-200 ease-out [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    :class="collapsed ? 'w-[48px]' : 'w-[172px]'"
   >
     <!-- Compact header + collapse toggle -->
     <div
@@ -180,7 +245,7 @@ function collapsedTooltip(tab: HostTabDefinition): string {
     </div>
 
     <!-- Grouped nav items -->
-    <div role="tablist" aria-orientation="vertical" class="flex flex-col">
+    <div role="tablist" aria-label="主机页签" aria-orientation="vertical" class="flex flex-col" @keydown="moveFocus">
       <template v-for="(section, gIdx) in groupedSections" :key="section.id">
         <div
           v-if="!collapsed"
@@ -202,7 +267,10 @@ function collapsedTooltip(tab: HostTabDefinition): string {
             type="button"
             role="tab"
             :aria-selected="isActive(tab.id)"
-            :title="collapsed ? collapsedTooltip(tab) : undefined"
+            aria-controls="host-tab-panel"
+            :aria-label="collapsedTooltip(tab)"
+            :tabindex="tab.id === (activeTab || tabs[0]?.id) ? 0 : -1"
+            :title="collapsed ? collapsedTooltip(tab) : tab.description"
             class="relative flex cursor-pointer items-center rounded-[6px] transition-colors duration-150 select-none focus-visible:outline-none focus-visible:shadow-[var(--ds-focus-ring)]"
             :class="[
               collapsed
@@ -271,3 +339,15 @@ function collapsedTooltip(tab: HostTabDefinition): string {
     </div>
   </aside>
 </template>
+
+<style scoped>
+.tab-strip { top: var(--host-top); }
+.tab-rail {
+  top: var(--panel-top);
+  max-height: calc(100dvh - var(--panel-top) - 12px);
+}
+@container host (min-width: 1040px) {
+  .tab-strip { display: none; }
+  .tab-rail { display: flex; }
+}
+</style>

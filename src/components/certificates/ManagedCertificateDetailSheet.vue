@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Server,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-vue-next'
@@ -38,12 +39,13 @@ import {
 } from './certificateObservation'
 import {
   computeAcmeChallengeFqdn,
-  getAcmeCaBadgeClass,
   getAcmeCaLabel,
   getCertKeyAlgoLabel,
   getCertStatusMeta,
+  isManagedCertExpiringSoon,
   useCertificatesStore,
 } from '@/stores/certificates'
+import { useClaudeStore } from '@/stores/claude'
 import { useOpsStore } from '@/stores/ops'
 import { usePluginStore } from '@/stores/plugins'
 import type {
@@ -64,12 +66,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:open': [open: boolean]
   edit: [cert: ManagedCertificateDTO]
+  diagnose: [cert: ManagedCertificateDTO]
   deleted: [certId: string]
   'target-prefill-consumed': []
 }>()
 
 const router = useRouter()
 const certStore = useCertificatesStore()
+const claudeStore = useClaudeStore()
 const opsStore = useOpsStore()
 const pluginStore = usePluginStore()
 const hasPendingConfirm = computed(() => opsStore.pendingAction.value !== null)
@@ -81,7 +85,8 @@ function handleSheetOpenChange(next: boolean) {
   emit('update:open', next)
 }
 
-const loadingRuns = ref(false)
+const loadingDetail = ref(false)
+const detailLoadFailed = ref(false)
 const expandedRunIds = ref<Record<string, boolean>>({})
 const downloadingPart = ref<CertDownloadPart | null>(null)
 const verifyingCname = ref(false)
@@ -188,7 +193,7 @@ function goToHostNginx(hostId: string, siteId: string) {
   void router.push({ path: `/hosts/${hostId}`, query: { tab: 'nginx', focus: siteId } })
 }
 
-const isIssuing = computed(() => (props.cert ? certStore.isIssuingCert(props.cert.id) : false))
+const isIssuing = computed(() => props.cert?.status === 'issuing' || Boolean(props.cert && certStore.isIssuingCert(props.cert.id)))
 
 const statusMeta = computed(() =>
   props.cert ? getCertStatusMeta(props.cert.status) : { label: '—', variant: 'secondary' as const },
@@ -223,13 +228,17 @@ const canDirectIssue = computed(() => {
 })
 
 async function refreshDetail() {
-  if (!props.cert) return
-  loadingRuns.value = true
+  const id = props.cert?.id
+  if (!id) return
+  loadingDetail.value = true
+  detailLoadFailed.value = false
   try {
-    await certStore.loadCertificateDetail(props.cert.id)
-    ensureRelatedHostDetailsLoaded()
+    await certStore.loadCertificateDetail(id)
+    if (props.open && props.cert?.id === id) ensureRelatedHostDetailsLoaded()
+  } catch {
+    if (props.cert?.id === id) detailLoadFailed.value = true
   } finally {
-    loadingRuns.value = false
+    if (props.cert?.id === id) loadingDetail.value = false
   }
 }
 
@@ -328,15 +337,18 @@ function handleDelete() {
 
 async function handleVerifyCname() {
   if (delegatedItems.value.length === 0 || verifyingCname.value) return
+  const certId = props.cert?.id
   verifyingCname.value = true
   cnameResults.value = []
   cnameSummary.value = null
   try {
     const resp = await certStore.verifyCnameDelegation({ items: delegatedItems.value })
-    cnameResults.value = resp.results
-    cnameSummary.value = resp.message
+    if (props.cert?.id === certId) {
+      cnameResults.value = resp.results
+      cnameSummary.value = resp.message
+    }
   } catch (err) {
-    cnameSummary.value = err instanceof Error ? err.message : 'CNAME 检测失败'
+    if (props.cert?.id === certId) cnameSummary.value = err instanceof Error ? err.message : 'CNAME 检测失败'
   } finally {
     verifyingCname.value = false
   }
@@ -368,9 +380,10 @@ async function handleDownload(part: CertDownloadPart) {
   <Sheet
     :open="open"
     size="xl"
+    class="cert-sheet"
     :prevent-close="hasPendingConfirm"
     :title="cert?.name || '托管证书详情'"
-    :description="cert ? cert.domains.join(' · ') : ''"
+    :description="cert ? `${cert.domains.length} 个域名 · ${getAcmeCaLabel(cert.acmeCaProvider)}` : ''"
     @update:open="handleSheetOpenChange"
   >
     <template v-if="cert" #headerExtra>
@@ -379,7 +392,11 @@ async function handleDownload(part: CertDownloadPart) {
       </Badge>
     </template>
 
-    <div v-if="cert" class="space-y-4 text-xs">
+    <div v-if="cert" class="space-y-3 text-[13px] text-ink">
+      <div v-if="detailLoadFailed" role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-status-danger-bg px-3 py-2 text-status-danger">
+        <span>证书详情加载失败，部署目标与执行历史可能不是最新状态。</span>
+        <Button @click="refreshDetail">重试加载</Button>
+      </div>
       <!-- 快捷操作栏 -->
       <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
         <div class="flex flex-wrap items-center gap-1.5">
@@ -392,7 +409,7 @@ async function handleDownload(part: CertDownloadPart) {
           >
             <RefreshCw v-if="isIssuing" class="h-3 w-3 animate-spin" />
             <Play v-else class="h-3 w-3" />
-            <span>{{ isIssuing ? 'DNS-01 签发中…' : cert.hasCertificate ? '立即续期 / 签发' : '立即签发证书' }}</span>
+            <span>{{ isIssuing ? 'DNS-01 签发中…' : cert.status === 'failed' ? '重试签发' : cert.hasCertificate ? '立即续期 / 签发' : '立即签发证书' }}</span>
           </Button>
 
           <Button
@@ -402,8 +419,9 @@ async function handleDownload(part: CertDownloadPart) {
             :disabled="isIssuing"
             @click="handleForceReissue"
           >
-            <RotateCcw class="h-3 w-3" />
-            <span>强制重签（需确认）</span>
+            <RefreshCw v-if="isIssuing && !canDirectIssue" :size="14" class="animate-spin" />
+            <RotateCcw v-else :size="14" />
+            <span>{{ isIssuing && !canDirectIssue ? '重签中…' : '强制重签（需确认）' }}</span>
           </Button>
 
           <Button size="xs" variant="outline" @click="emit('edit', cert)">
@@ -424,114 +442,141 @@ async function handleDownload(part: CertDownloadPart) {
         </Button>
       </div>
 
-      <!-- 最近错误告警（含退避重试窗口） -->
+      <p v-if="isIssuing" role="status" class="text-ink-2">正在验证 DNS 记录并向 CA 申请证书，可能需要几分钟，请勿重复提交。</p>
       <div
-        v-if="cert.lastError"
-        class="flex items-start gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+        v-else-if="cert.status === 'failed' || cert.lastError"
+        role="alert"
+        class="space-y-1.5 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-status-danger"
       >
-        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <div class="min-w-0 space-y-0.5">
-          <div class="font-semibold">
-            最近签发 / 续期异常（连续失败 {{ cert.consecutiveFailures }} 次）
-          </div>
-          <p class="break-words">{{ cert.lastError }}</p>
-          <p v-if="cert.nextRetryAt" class="font-mono-num text-[11px] text-status-warn">
-            指数退避保护生效中：下次自动巡检重试时间 {{ formatTimeShort(cert.nextRetryAt) }}
-          </p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <strong class="inline-flex items-center gap-1.5">
+            <AlertTriangle :size="15" />{{ cert.hasCertificate ? '续期 / 重签失败' : '签发失败' }}
+            <span v-if="cert.consecutiveFailures">· 连续 {{ cert.consecutiveFailures }} 次</span>
+          </strong>
+          <Button
+            v-if="cert.status === 'failed'"
+            :disabled="hasPendingConfirm || claudeStore.isResponding.value || claudeStore.preparingDraft.value"
+            title="只填入脱敏上下文，不含凭据、私钥或原始错误，不自动发送"
+            @click="emit('diagnose', cert)"
+          >
+            <Sparkles :size="14" />AI 排查 · 填入草稿
+          </Button>
         </div>
+        <p v-if="cert.lastError" class="break-words">{{ cert.lastError }}</p>
+        <p class="text-ink-2">
+          请核对 ACME 账户和 DNS 写入权限，{{ delegatedItems.length ? '检测 CNAME 委派是否生效，' : '' }}再重试签发。
+          <template v-if="cert.autoRenew && cert.nextRetryAt">自动巡检最早于 {{ formatTimeShort(cert.nextRetryAt) }} 重试。</template>
+          <template v-if="cert.hasCertificate">当前仍保留上次签发的证书，请先确认有效期。</template>
+        </p>
       </div>
+      <p v-else-if="!cert.hasCertificate" class="text-ink-2">
+        {{ cert.autoRenew ? '可等待后台巡检首次签发，也可立即手动签发。' : '自动续期已关闭，请手动签发。' }}
+        {{ delegatedItems.length ? '建议先检测 CNAME 委派。' : '请确认 DNS 账号能写入验证用的 TXT 记录。' }}
+      </p>
+      <p v-else-if="!canDirectIssue" class="text-ink-muted">当前证书仍在有效期内。强制重签会轮换私钥并消耗 CA 签发配额。</p>
 
-      <!-- 断联待补发提示 -->
-      <div
-        v-if="cert.targetSummary.pendingCatchup > 0"
-        class="flex items-start gap-2 rounded-md border border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-xs text-status-warn"
-      >
-        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <div class="min-w-0 space-y-0.5">
-          <div class="font-semibold">
-            有 {{ cert.targetSummary.pendingCatchup }} 个已启用部署目标处于「待补发」状态
-          </div>
-          <p class="text-[11px] opacity-90">
-            断联主机重新上报有效探针心跳后（或下一次后台巡检发现指纹落后时），控制面将在插件启用状态下自动执行
-            <code class="font-mono-num">catchup_deploy</code>（执行者 <code class="font-mono-num">system:cert-renewer</code>）；您也可在下方手动触发立即补发。
-          </p>
+      <section class="space-y-2 rounded-lg border border-border bg-card p-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 font-semibold">
+            <ShieldCheck :size="16" class="text-ink-muted" />有效期与续期
+          </span>
+          <span class="text-ink-2">{{ cert.autoRenew ? `到期前 ${cert.renewBeforeDays} 天自动续期` : '手动续期' }}</span>
         </div>
-      </div>
+        <p
+          class="font-medium tabular-nums"
+          :class="cert.daysLeft !== null && cert.daysLeft < 0 ? 'text-status-danger' : isManagedCertExpiringSoon(cert) ? 'text-status-warn' : ''"
+        >
+          <template v-if="cert.daysLeft !== null">{{ formatObservedDays(cert.daysLeft) }} · 至 {{ formatTimeShort(cert.certNotAfter) }}</template>
+          <template v-else>尚未签发</template>
+        </p>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-ink-muted">覆盖域名</span>
+          <span v-for="d in cert.domains" :key="d" class="rounded bg-muted px-1.5 py-0.5 font-mono-num">{{ d }}</span>
+          <Button
+            v-if="isDomainsEnabled && linkedRegisteredDomain"
+            variant="ghost"
+            class="max-w-full text-marker"
+            @click="goToDomain(linkedRegisteredDomain.id)"
+          >
+            <Globe :size="14" />
+            <span class="truncate">域名资产 · {{ linkedRegisteredDomain.domain }}</span>
+            <ArrowUpRight :size="14" />
+          </Button>
+        </div>
+        <div class="text-ink-2">ACME 账户：{{ cert.acmeAccountName || cert.acmeAccountId }} · {{ getCertKeyAlgoLabel(cert.keyAlgorithm) }}</div>
+        <details v-if="cert.hasCertificate" class="border-t border-border pt-1">
+          <summary class="cursor-pointer font-medium text-ink-2">颁发者、序列号与 SHA-256 指纹</summary>
+          <div class="space-y-1 pt-1 font-mono-num text-ink-muted">
+            <p>颁发者：{{ cert.certIssuer || '—' }} · 序列号：{{ cert.certSerial || '—' }}</p>
+            <p>SHA-256：{{ cert.certFingerprint || '—' }}</p>
+            <p>上次签发：{{ formatTimeShort(cert.lastIssuedAt) }} · 创建：{{ formatTimeShort(cert.createdAt) }}</p>
+          </div>
+        </details>
+      </section>
 
-      <!-- 证书核心元数据 -->
+      <!-- 证书部署目标管理与下发 -->
+      <CertificateDeployTargetsSection
+        :key="cert.id"
+        :cert="cert"
+        :loading="loadingDetail"
+        :load-failed="detailLoadFailed"
+        :initial-target-prefill="initialTargetPrefill"
+        @prefill-consumed="emit('target-prefill-consumed')"
+      />
+
+      <!-- DNS-01 验证与 CNAME 委派详情 -->
       <section class="space-y-2.5 rounded-lg border border-border bg-card p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="inline-flex items-center gap-1.5 font-semibold text-ink">
-            <ShieldCheck class="h-3.5 w-3.5 text-ink-muted" />
-            <span>证书元数据</span>
+            <Link2 class="h-3.5 w-3.5 text-ink-muted" />
+            <span>DNS-01 验证与委派配置</span>
           </span>
-          <span
-            class="inline-flex items-center rounded border px-1.5 py-0.5 text-[10.5px] font-medium leading-none"
-            :class="getAcmeCaBadgeClass(cert.acmeCaProvider)"
-          >
-            {{ getAcmeCaLabel(cert.acmeCaProvider) }}
-          </span>
-        </div>
-
-        <div class="grid gap-2.5 sm:grid-cols-2">
-          <div class="rounded-md border border-border/70 bg-muted/15 px-2.5 py-2">
-            <div class="text-[10.5px] text-ink-muted">ACME 账户 & 算法</div>
-            <div class="mt-0.5 font-medium text-ink">
-              {{ cert.acmeAccountName || cert.acmeAccountId }} · {{ getCertKeyAlgoLabel(cert.keyAlgorithm) }}
-            </div>
-          </div>
-
-          <div class="rounded-md border border-border/70 bg-muted/15 px-2.5 py-2">
-            <div class="text-[10.5px] text-ink-muted">有效期与续期策略</div>
-            <div class="font-mono-num mt-0.5 font-medium text-ink">
-              <template v-if="cert.daysLeft !== null">
-                {{ formatObservedDays(cert.daysLeft) }}（至 {{ formatTimeShort(cert.certNotAfter) }}）
-              </template>
-              <template v-else>尚未签发</template>
-              <span class="ml-1.5 text-[11px] font-normal text-ink-muted">
-                · {{ cert.autoRenew ? `到期前 ${cert.renewBeforeDays} 天自动续期` : '手动续期' }}
-              </span>
-            </div>
-          </div>
-
-          <div class="rounded-md border border-border/70 bg-muted/15 px-2.5 py-2">
-            <div class="text-[10.5px] text-ink-muted">颁发者 / 序列号</div>
-            <div class="font-mono-num mt-0.5 truncate text-ink" :title="cert.certSerial || ''">
-              {{ cert.certIssuer || '—' }}
-              <span v-if="cert.certSerial" class="text-ink-muted"> · #{{ cert.certSerial }}</span>
-            </div>
-          </div>
-
-          <div class="rounded-md border border-border/70 bg-muted/15 px-2.5 py-2">
-            <div class="text-[10.5px] text-ink-muted">SHA-256 指纹</div>
-            <div class="font-mono-num mt-0.5 truncate text-ink" :title="cert.certFingerprint || ''">
-              {{ cert.certFingerprint ? `${cert.certFingerprint.slice(0, 24)}…` : '—' }}
-            </div>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5 pt-1">
-          <span class="text-[11px] text-ink-muted">覆盖域名：</span>
-          <Badge
-            v-for="d in cert.domains"
-            :key="d"
-            :variant="d.startsWith('*.') ? 'default' : 'secondary'"
-            size="xs"
-            mono
-          >
-            {{ d }}
-          </Badge>
           <Button
-            v-if="isDomainsEnabled && linkedRegisteredDomain"
+            v-if="delegatedItems.length > 0"
             size="xs"
-            variant="ghost"
-            class="ml-auto h-5.5 px-1.5 text-[11px] text-marker hover:text-ink"
-            @click="goToDomain(linkedRegisteredDomain.id)"
+            variant="outline"
+            :disabled="verifyingCname"
+            @click="handleVerifyCname"
           >
-            <Globe class="h-3 w-3" />
-            <span>域名资产 · {{ linkedRegisteredDomain.domain }}</span>
-            <ArrowUpRight class="h-3 w-3" />
+            <RefreshCw class="h-3 w-3" :class="verifyingCname ? 'animate-spin' : ''" />
+            <span>{{ verifyingCname ? '检测中…' : '检测 CNAME 生效' }}</span>
           </Button>
+        </div>
+
+        <div class="text-[13px] text-ink-2">
+          默认方式：
+          <strong class="text-ink">{{ cert.validationMode === 'cname_delegation' ? 'CNAME 验证委派' : '直连 DNS 账号' }}</strong>
+          <span v-if="cert.defaultDnsAccountName">
+            · 默认账号 <strong class="text-ink">{{ cert.defaultDnsAccountName }}</strong> ({{ cert.defaultDnsProvider }})
+          </span>
+        </div>
+
+        <div v-if="delegatedItems.length > 0" class="space-y-1.5">
+          <div
+            v-for="item in delegatedItems"
+            :key="item.domain"
+            class="rounded border border-border/70 bg-muted/20 px-2.5 py-1.5 font-mono-num text-[13px] text-ink"
+          >
+            {{ computeAcmeChallengeFqdn(item.domain) }} CNAME {{ item.delegationTargetFqdn }}
+          </div>
+        </div>
+
+        <p v-if="cnameSummary" role="status" class="font-medium" :class="!cnameResults.length && 'text-status-danger'">{{ cnameSummary }}</p>
+        <div v-if="cnameResults.length > 0" class="space-y-1.5 pt-1">
+          <div
+            v-for="res in cnameResults"
+            :key="res.domain"
+            class="flex items-start gap-2 rounded border px-2.5 py-1.5 text-[13px]"
+            :class="
+              res.matched
+                ? 'border-[var(--ll-ok-border)] bg-status-ok-bg text-ink'
+                : 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
+            "
+          >
+            <CheckCircle2 v-if="res.matched" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-ok" />
+            <XCircle v-else class="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-danger" />
+            <span>{{ res.message }}</span>
+          </div>
         </div>
       </section>
 
@@ -571,25 +616,25 @@ async function handleDownload(part: CertDownloadPart) {
         <!-- 并排对照总览 -->
         <div class="grid gap-2 sm:grid-cols-2">
           <div class="rounded-md border border-border/70 bg-muted/15 px-2.5 py-2">
-            <div class="text-[10.5px] text-ink-muted">控制面已签发证书（意图状态）</div>
-            <div class="font-mono-num mt-0.5 text-xs font-semibold text-ink">
+            <div class="text-[12px] text-ink-muted">控制面已签发证书（意图状态）</div>
+            <div class="font-mono-num mt-0.5 text-[13px] font-semibold text-ink">
               <template v-if="cert.hasCertificate && cert.daysLeft !== null">
                 {{ formatObservedDays(cert.daysLeft) }}
                 <span class="font-normal text-ink-muted">（至 {{ formatTimeShort(cert.certNotAfter) }}）</span>
               </template>
               <template v-else>尚未签发</template>
             </div>
-            <div class="mt-0.5 truncate text-[10.5px] text-ink-muted">
+            <div class="mt-0.5 truncate text-[12px] text-ink-muted">
               {{ cert.certIssuer || getAcmeCaLabel(cert.acmeCaProvider) }}
             </div>
           </div>
 
           <div class="rounded-md border border-border/70 bg-muted/15 px-2.5 py-2">
-            <div class="text-[10.5px] text-ink-muted">独立只读 TLS 观测（线上实际生效）</div>
-            <div class="font-mono-num mt-0.5 text-xs font-semibold text-ink">
+            <div class="text-[12px] text-ink-muted">独立只读 TLS 观测（线上实际生效）</div>
+            <div class="font-mono-num mt-0.5 text-[13px] font-semibold text-ink">
               {{ observedEndpoints.length }} 个主机名入口 · {{ observedNginxSites.length }} 个探针 Nginx 站点
             </div>
-            <div class="mt-0.5 text-[10.5px] text-ink-muted">
+            <div class="mt-0.5 text-[12px] text-ink-muted">
               实时比对线上 HTTPS 探活与探针本地证书观测，定位未下发或未重载漂移。
             </div>
           </div>
@@ -598,7 +643,7 @@ async function handleDownload(part: CertDownloadPart) {
         <!-- 漂移告警条 -->
         <div
           v-if="driftCount > 0"
-          class="flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11.5px]"
+          class="flex items-start gap-2 rounded-md border px-2.5 py-2 text-[13px]"
           :class="
             hasSevereDrift
               ? 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
@@ -610,15 +655,15 @@ async function handleDownload(part: CertDownloadPart) {
             <div class="font-semibold">
               检测到 {{ driftCount }} 处控制面证书与线上 / 探针只读 TLS 观测不一致
             </div>
-            <p class="text-[11px] opacity-90">
-              控制面签发或下发后绝不覆写只读观测值；请核对下方目标主机是否已完成下发并重载服务（或检查上游 CDN / 代理缓存）。
+            <p class="text-[13px] opacity-90">
+              控制面签发或下发后绝不覆写只读观测值；请核对上方目标主机是否已完成下发并重载服务（或检查上游 CDN / 代理缓存）。
             </p>
           </div>
         </div>
 
         <div
           v-if="observedEndpoints.length === 0 && observedNginxSites.length === 0"
-          class="rounded-md border border-dashed border-border bg-muted/10 px-3 py-2.5 text-[11px] text-ink-muted"
+          class="rounded-md border border-dashed border-border bg-muted/10 px-3 py-2.5 text-[13px] text-ink-muted"
         >
           暂未匹配到覆盖该证书域名的主机名入口或探针 Nginx 站点；后续接入域名观测或绑定主机站点后将自动在此并排比对。
         </div>
@@ -628,7 +673,7 @@ async function handleDownload(part: CertDownloadPart) {
           <div
             v-for="item in observedEndpoints"
             :key="`obs-ep-${item.endpoint.id}`"
-            class="rounded-md border px-2.5 py-2 text-[11px]"
+            class="rounded-md border px-2.5 py-2 text-[13px]"
             :class="
               item.drift.drifted
                 ? item.drift.severity === 'danger'
@@ -650,14 +695,14 @@ async function handleDownload(part: CertDownloadPart) {
                 v-if="isDomainsEnabled"
                 size="xs"
                 variant="ghost"
-                class="h-5.5 px-1.5 text-[11px] text-marker hover:text-ink"
+                class="h-5.5 px-1.5 text-[13px] text-marker hover:text-ink"
                 @click="goToEndpoint(item.endpoint.id)"
               >
                 <span>查看入口</span>
                 <ArrowUpRight class="h-3 w-3" />
               </Button>
             </div>
-            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-ink-2">
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-ink-2">
               <span class="font-mono-num">
                 控制面：<strong class="text-ink">{{ formatObservedDays(cert.daysLeft) }}</strong>
               </span>
@@ -668,7 +713,7 @@ async function handleDownload(part: CertDownloadPart) {
                 观测颁发者：{{ item.endpoint.tlsIssuer }}
               </span>
             </div>
-            <p v-if="item.drift.drifted" class="mt-1 text-[10.5px] text-ink-2">
+            <p v-if="item.drift.drifted" class="mt-1 text-[12px] text-ink-2">
               {{ item.drift.detail }}
             </p>
           </div>
@@ -677,7 +722,7 @@ async function handleDownload(part: CertDownloadPart) {
           <div
             v-for="item in observedNginxSites"
             :key="`obs-nginx-${item.hostId}-${item.site.id}`"
-            class="rounded-md border px-2.5 py-2 text-[11px]"
+            class="rounded-md border px-2.5 py-2 text-[13px]"
             :class="
               item.drift.drifted
                 ? item.drift.severity === 'danger'
@@ -699,14 +744,14 @@ async function handleDownload(part: CertDownloadPart) {
                 v-if="isNginxEnabled"
                 size="xs"
                 variant="ghost"
-                class="h-5.5 px-1.5 text-[11px] text-marker hover:text-ink"
+                class="h-5.5 px-1.5 text-[13px] text-marker hover:text-ink"
                 @click="goToHostNginx(item.hostId, item.site.id)"
               >
                 <span>主机站点</span>
                 <ArrowUpRight class="h-3 w-3" />
               </Button>
             </div>
-            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-ink-2">
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-ink-2">
               <span class="font-mono-num">
                 控制面：<strong class="text-ink">{{ formatObservedDays(cert.daysLeft) }}</strong>
               </span>
@@ -717,7 +762,7 @@ async function handleDownload(part: CertDownloadPart) {
                 证书主体：{{ item.site.tlsCertDomain }}
               </span>
             </div>
-            <p v-if="item.drift.drifted" class="mt-1 text-[10.5px] text-ink-2">
+            <p v-if="item.drift.drifted" class="mt-1 text-[12px] text-ink-2">
               {{ item.drift.detail }}
             </p>
           </div>
@@ -734,9 +779,8 @@ async function handleDownload(part: CertDownloadPart) {
           <Badge variant="outline" size="xs">私钥加密落库</Badge>
         </div>
 
-        <p class="text-[11px] text-ink-muted">
-          私钥在控制面以 OHP_SECRET_KEY 加密存储，常规接口永不回显明文；每次导出私钥或打包文件均强制写入操作审计并附带
-          <code class="font-mono-num">Cache-Control: no-store</code>。
+        <p class="text-ink-muted">
+          {{ cert.hasCertificate ? '导出私钥或 ZIP 包需二次确认，操作将写入审计。请妥善保管下载的文件。' : '成功签发后才能导出证书和私钥。' }}
         </p>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -762,7 +806,7 @@ async function handleDownload(part: CertDownloadPart) {
 
           <Button
             size="xs"
-            variant="default"
+            variant="outline"
             :disabled="!cert.hasCertificate || downloadingPart !== null"
             @click="handleDownload('bundle')"
           >
@@ -772,69 +816,6 @@ async function handleDownload(part: CertDownloadPart) {
         </div>
       </section>
 
-      <!-- DNS-01 验证与 CNAME 委派详情 -->
-      <section class="space-y-2.5 rounded-lg border border-border bg-card p-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 font-semibold text-ink">
-            <Link2 class="h-3.5 w-3.5 text-ink-muted" />
-            <span>DNS-01 验证与委派配置</span>
-          </span>
-          <Button
-            v-if="delegatedItems.length > 0"
-            size="xs"
-            variant="outline"
-            :disabled="verifyingCname"
-            @click="handleVerifyCname"
-          >
-            <RefreshCw class="h-3 w-3" :class="verifyingCname ? 'animate-spin' : ''" />
-            <span>{{ verifyingCname ? '检测中…' : '检测 CNAME 生效' }}</span>
-          </Button>
-        </div>
-
-        <div class="text-[11px] text-ink-2">
-          默认方式：
-          <strong class="text-ink">{{ cert.validationMode === 'cname_delegation' ? 'CNAME 验证委派' : '直连 DNS 账号' }}</strong>
-          <span v-if="cert.defaultDnsAccountName">
-            · 默认账号 <strong class="text-ink">{{ cert.defaultDnsAccountName }}</strong> ({{ cert.defaultDnsProvider }})
-          </span>
-        </div>
-
-        <div v-if="delegatedItems.length > 0" class="space-y-1.5">
-          <div
-            v-for="item in delegatedItems"
-            :key="item.domain"
-            class="rounded border border-border/70 bg-muted/20 px-2.5 py-1.5 font-mono-num text-[11px] text-ink"
-          >
-            {{ computeAcmeChallengeFqdn(item.domain) }} CNAME {{ item.delegationTargetFqdn }}
-          </div>
-        </div>
-
-        <div v-if="cnameResults.length > 0" class="space-y-1.5 pt-1">
-          <p v-if="cnameSummary" class="text-[11px] font-medium text-ink">{{ cnameSummary }}</p>
-          <div
-            v-for="res in cnameResults"
-            :key="res.domain"
-            class="flex items-start gap-2 rounded border px-2.5 py-1.5 text-[11px]"
-            :class="
-              res.matched
-                ? 'border-[var(--ds-green-400)] bg-[var(--ds-green-100)]/60 text-ink'
-                : 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
-            "
-          >
-            <CheckCircle2 v-if="res.matched" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-ok" />
-            <XCircle v-else class="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-danger" />
-            <span>{{ res.message }}</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- 证书部署目标管理与下发 -->
-      <CertificateDeployTargetsSection
-        :cert="cert"
-        :initial-target-prefill="initialTargetPrefill"
-        @prefill-consumed="emit('target-prefill-consumed')"
-      />
-
       <!-- 执行历史 -->
       <section class="space-y-2.5 rounded-lg border border-border bg-card p-3">
         <div class="flex items-center justify-between gap-2">
@@ -843,14 +824,14 @@ async function handleDownload(part: CertDownloadPart) {
             <span>签发与执行历史</span>
             <Badge variant="secondary" size="xs" mono>{{ runs.length }}</Badge>
           </span>
-          <Button size="xs" variant="ghost" :disabled="loadingRuns" @click="refreshDetail">
-            <RefreshCw class="h-3 w-3" :class="loadingRuns ? 'animate-spin' : ''" />
-            <span>刷新历史</span>
+          <Button size="xs" variant="ghost" :disabled="loadingDetail" @click="refreshDetail">
+            <RefreshCw class="h-3 w-3" :class="loadingDetail ? 'animate-spin' : ''" />
+            <span>刷新详情</span>
           </Button>
         </div>
 
-        <div v-if="runs.length === 0" class="py-4 text-center text-[11px] text-ink-muted">
-          暂无执行记录；点击上方「立即签发证书」发起首次 ACME DNS-01 签发。
+        <div v-if="runs.length === 0" class="py-4 text-center text-ink-muted">
+          {{ loadingDetail ? '正在加载执行记录…' : detailLoadFailed ? '未能加载执行记录' : '暂无执行记录' }}
         </div>
 
         <div v-else class="space-y-2">
@@ -875,23 +856,24 @@ async function handleDownload(part: CertDownloadPart) {
                 <Badge v-if="run.targetName" variant="outline" size="xs">
                   {{ run.targetName }}
                 </Badge>
-                <span class="font-mono-num text-[11px] text-ink-muted">· {{ run.actor }}</span>
+                <span class="font-mono-num text-[13px] text-ink-muted">· {{ run.actor }}</span>
               </div>
-              <span class="font-mono-num inline-flex items-center gap-1 text-[10.5px] text-ink-faint">
+              <span class="font-mono-num inline-flex items-center gap-1 text-[12px] text-ink-faint">
                 <Clock class="h-3 w-3" />
                 {{ formatTimeShort(run.startedAt) }}
               </span>
             </div>
 
-            <p class="mt-1 text-[11.5px] text-ink-2">{{ run.summary }}</p>
-            <p v-if="run.errorMessage" class="mt-1 break-words text-[11px] text-status-danger">
+            <p class="mt-1 text-[13px] text-ink-2">{{ run.summary }}</p>
+            <p v-if="run.errorMessage" class="mt-1 break-words text-[13px] text-status-danger">
               {{ run.errorMessage }}
             </p>
 
             <div v-if="run.output" class="mt-1.5">
               <button
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted hover:text-ink"
+                class="inline-flex cursor-pointer items-center gap-1 text-[13px] text-ink-muted hover:text-ink"
+                :aria-expanded="Boolean(expandedRunIds[run.id])"
                 @click="toggleRunOutput(run.id)"
               >
                 <ChevronDown v-if="expandedRunIds[run.id]" class="h-3 w-3" />
@@ -900,7 +882,7 @@ async function handleDownload(part: CertDownloadPart) {
               </button>
               <pre
                 v-if="expandedRunIds[run.id]"
-                class="font-mono-num mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card p-2 text-[10.5px] leading-relaxed text-ink-2"
+                class="font-mono-num mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card p-2 text-[12px] leading-relaxed text-ink-2"
               >{{ run.output }}</pre>
             </div>
           </div>

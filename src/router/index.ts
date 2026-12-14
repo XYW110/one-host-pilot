@@ -81,13 +81,21 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
+// Preserve the overview context while navigating between hosts and tabs. Never
+// apply it to an explicit filter link, or after visiting an unrelated section.
+let overviewOrigin: { path: string; top: number } | undefined
+
 export const router = createRouter({
   history:
     import.meta.env.VITE_DEMO_MODE === 'true'
       ? createWebHashHistory()
       : createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior(to, from) {
+  scrollBehavior(to, from, savedPosition) {
+    if (from.name === 'host-detail' && to.name === 'servers-overview') {
+      if (savedPosition) return savedPosition
+      if (overviewOrigin?.path === to.fullPath) return { top: overviewOrigin.top }
+    }
     if (to.path !== from.path) {
       return { top: 0 }
     }
@@ -95,7 +103,11 @@ export const router = createRouter({
   },
 })
 
-router.beforeEach((to) => {
+router.beforeEach((to, from) => {
+  if (from.name === 'host-detail' && to.fullPath === '/' && overviewOrigin && overviewOrigin.path !== '/') {
+    return overviewOrigin.path
+  }
+
   const revisitRaw = to.query.revisit
   const isRevisit = (Array.isArray(revisitRaw) ? revisitRaw[0] : revisitRaw) === '1'
 
@@ -124,7 +136,13 @@ router.beforeEach((to) => {
   return true
 })
 
-router.afterEach((to) => {
+router.afterEach((to, from, failure) => {
+  if (failure) return
+  if (to.name === 'host-detail' && from.name !== 'host-detail') {
+    overviewOrigin = from.name === 'servers-overview'
+      ? { path: from.fullPath, top: window.scrollY }
+      : undefined
+  }
   const pageTitle = typeof to.meta.title === 'string' ? to.meta.title : '服务器总览'
   if (typeof document !== 'undefined') {
     document.title = `${pageTitle} · OH Pilot`

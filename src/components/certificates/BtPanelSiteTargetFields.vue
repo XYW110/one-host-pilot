@@ -194,7 +194,7 @@ function handleSiteTypeChange(next: string) {
     <!-- bt-panel 插件停用拦截提醒 -->
     <div
       v-if="pluginDisabledBlocked || !btPluginEnabled"
-      class="flex items-start gap-2 rounded-md border border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-[11px] text-status-warn"
+      class="flex items-start gap-2 rounded-md border border-[var(--ll-warn-border)] bg-status-warn-bg px-3 py-2 text-[13px] text-status-warn"
     >
       <ShieldAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <div class="space-y-0.5">
@@ -209,13 +209,13 @@ function handleSiteTypeChange(next: string) {
     <!-- 主机宝塔站点下拉选择器 -->
     <div v-else class="space-y-2 rounded-md border border-border/80 bg-muted/20 p-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink">
+        <span class="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
           <Globe class="h-3.5 w-3.5 text-ink-muted" />
           <span>从目标主机已接入的宝塔面板选取站点</span>
         </span>
 
         <div class="flex items-center gap-1.5">
-          <span v-if="loadingSites" class="inline-flex items-center gap-1 text-[10.5px] text-ink-muted">
+          <span v-if="loadingSites" class="inline-flex items-center gap-1 text-[12px] text-ink-muted">
             <RefreshCw class="h-3 w-3 animate-spin" />
             <span>拉取站点…</span>
           </span>
@@ -231,7 +231,7 @@ function handleSiteTypeChange(next: string) {
             type="button"
             size="xs"
             variant="ghost"
-            class="h-6 px-1.5 text-[10.5px]"
+            class="h-6 px-1.5 text-[12px]"
             :disabled="loadingSites || !hostId"
             @click="loadHostBtSites(hostId)"
           >
@@ -244,7 +244,7 @@ function handleSiteTypeChange(next: string) {
       <!-- 主机未绑定宝塔面板提示 -->
       <div
         v-if="!loadingSites && btSitesPayload && !btSitesPayload.bound"
-        class="flex items-start gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg/60 px-2.5 py-1.5 text-[11px] text-status-warn"
+        class="flex items-start gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg/60 px-2.5 py-1.5 text-[13px] text-status-warn"
       >
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
@@ -254,6 +254,7 @@ function handleSiteTypeChange(next: string) {
 
       <!-- 已绑定且拉取到站点列表 -->
       <Select
+        content-class="cert-options"
         v-else-if="sites.length > 0"
         :model-value="selectedSiteKey"
         :options="siteOptions"
@@ -265,17 +266,17 @@ function handleSiteTypeChange(next: string) {
 
       <p
         v-else-if="!loadingSites && btSitesPayload?.bound && sites.length === 0"
-        class="text-[11px] text-ink-muted"
+        class="text-[13px] text-ink-muted"
       >
         该主机的宝塔面板暂未发现站点（{{ btSitesPayload.panelUrl }}），可先手工填写站点名称。
       </p>
 
-      <p v-if="sitesError" class="flex items-start gap-1.5 text-[11px] text-status-danger">
+      <p v-if="sitesError" class="flex items-start gap-1.5 text-[13px] text-status-danger">
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span class="break-words">{{ sitesError }}</span>
       </p>
 
-      <p v-if="btSitesPayload?.bound && btSitesPayload.panelUrl" class="font-mono-num text-[10.5px] text-ink-muted">
+      <p v-if="btSitesPayload?.bound && btSitesPayload.panelUrl" class="font-mono-num text-[12px] text-ink-muted">
         复用主机凭据：{{ btSitesPayload.panelUrl }}
         <span v-if="btSitesPayload.btVersion"> · 宝塔 v{{ btSitesPayload.btVersion }}</span>
       </p>
@@ -284,7 +285,7 @@ function handleSiteTypeChange(next: string) {
     <!-- 站点名称与站点类型（下拉自动回填，亦支持微调/手工录入） -->
     <div class="grid gap-2.5 sm:grid-cols-2">
       <label class="block space-y-1">
-        <span class="text-[11px] font-medium text-ink-muted">宝塔站点名称（必填）</span>
+        <span class="text-[13px] font-medium text-ink-muted">宝塔站点名称（必填）</span>
         <Input
           :model-value="modelValue.siteName"
           size="sm"
@@ -295,8 +296,9 @@ function handleSiteTypeChange(next: string) {
       </label>
 
       <div class="space-y-1">
-        <span class="block text-[11px] font-medium text-ink-muted">站点类型（路由对应 SetSSL 接口）</span>
+        <span class="block text-[13px] font-medium text-ink-muted">站点类型</span>
         <Select
+          content-class="cert-options"
           :model-value="modelValue.siteType"
           :options="SITE_TYPE_OPTIONS"
           size="sm"
@@ -308,13 +310,10 @@ function handleSiteTypeChange(next: string) {
     </div>
 
     <!-- 网站 SSL 专属安全边界说明 -->
-    <div class="flex items-start gap-1.5 rounded border border-border/70 bg-muted/15 px-2.5 py-2 text-[10.5px] text-ink-muted">
+    <div class="flex items-start gap-1.5 rounded border border-border/70 bg-muted/15 px-2.5 py-2 text-[12px] text-ink-muted">
       <ShieldCheck class="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-2" />
       <p class="leading-relaxed">
-        严格仅面向<strong class="text-ink">网站 SSL</strong>下发（经典站点调用
-        <code class="font-mono-num">/site?action=SetSSL</code>，宝塔 13.x Docker 站点调用
-        <code class="font-mono-num">/mod/docker/com/set_site_ssl</code>），<strong class="text-ink">绝不</strong>修改宝塔面板自身控制台
-        HTTPS 证书；删除部署目标仅移除控制面记录，绝不向宝塔发起关闭或卸载站点 SSL 请求。
+        仅更新网站 SSL，不修改宝塔控制台证书。删除目标不会关闭或卸载站点 SSL。
       </p>
     </div>
   </div>

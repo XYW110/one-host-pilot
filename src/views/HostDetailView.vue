@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
@@ -30,6 +30,7 @@ import HostAuditTab from '@/components/host/HostAuditTab.vue'
 import HostSettingsTab from '@/components/host/HostSettingsTab.vue'
 import {
   HOST_TAB_DEFINITIONS,
+  anomalyTabToDetailTab,
   getTabDefinition,
   hostSitesSource,
   normalizeHostTab,
@@ -146,7 +147,9 @@ const focusDisplayLabel = computed<string>(() => {
   if (!focusId.value || !host.value || !detail.value) return focusId.value ?? ''
   const id = focusId.value
 
-  const anom = host.value.anomalies.find((a) => a.targetObjectId === id)
+  const anom = host.value.anomalies.find((a) =>
+    anomalyTabToDetailTab(a.targetTab) === activeTab.value && a.targetObjectId === id,
+  )
   if (anom) return anom.targetLabel
 
   const disk = detail.value.disks.find((d) => d.id === id)
@@ -249,45 +252,48 @@ const tabCounters = computed<
   return base
 })
 
-let scrollTimer: ReturnType<typeof setTimeout> | null = null
-
+// Async plugin tabs may mount well after the route changes. Wait for the target
+// instead of guessing the download time or scrolling again on every poll.
+const focusNotFound = ref(false)
+let stopWaiting: (() => void) | undefined
 function scrollToFocusedObject() {
-  if (!focusId.value || isActiveTabDisabled.value) return
-  if (scrollTimer) {
-    clearTimeout(scrollTimer)
-    scrollTimer = null
-  }
+  stopWaiting?.()
+  focusNotFound.value = false
   const targetId = focusId.value
-  nextTick(() => {
-    const tryScroll = () => {
-      const escaped =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(targetId)
-          : targetId.replace(/"/g, '\\"')
-      const el = document.querySelector<HTMLElement>(`[data-focus-id="${escaped}"]`)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }
-    }
-    tryScroll()
-    scrollTimer = setTimeout(tryScroll, 120)
-  })
+  const panel = detailPanel.value
+  if (!targetId || !panel || isActiveTabDisabled.value) return
+  const selector = `[data-focus-id="${CSS.escape(targetId)}"]`
+  const reveal = () => {
+    const el = Array.from(panel.querySelectorAll<HTMLElement>(selector)).find((node) => node.getClientRects().length)
+    if (!el) return false
+    stopWaiting?.()
+    // 从总览返回已缓存的主机时，等路由的默认滚动复位完成。
+    requestAnimationFrame(() => {
+      if (!el.isConnected || focusId.value !== targetId) return
+      el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' })
+    })
+    return true
+  }
+  if (reveal()) return
+  const observer = new MutationObserver(reveal)
+  observer.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-focus-id'] })
+  const timeout = setTimeout(() => {
+    stopWaiting?.()
+    focusNotFound.value = true
+  }, 8000)
+  stopWaiting = () => {
+    observer.disconnect()
+    clearTimeout(timeout)
+    stopWaiting = undefined
+  }
 }
 
-watch(
-  [hostId, activeTab, focusId, isActiveTabDisabled, detail],
-  () => {
-    scrollToFocusedObject()
-  },
-  { immediate: true },
-)
+const detailPanel = ref<HTMLElement>()
+watch([detailPanel, hostId, activeTab, focusId, isActiveTabDisabled], scrollToFocusedObject, { flush: 'post' })
 
 onBeforeUnmount(() => {
   opsStore.setActiveHostDetailId(null)
-  if (scrollTimer) {
-    clearTimeout(scrollTimer)
-    scrollTimer = null
-  }
+  stopWaiting?.()
 })
 
 function retryLoadDetail() {
@@ -296,16 +302,25 @@ function retryLoadDetail() {
   }
 }
 
-function selectTab(nextTab: string | number) {
-  const normalized = normalizeHostTab(String(nextTab)) ?? 'projects'
-  const nextQuery: Record<string, string> = { tab: normalized }
-  router.replace({
-    path: `/hosts/${hostId.value}`,
-    query: nextQuery,
-  })
+async function selectTab(nextTab: HostDetailTabId) {
+  const tab = normalizeHostTab(nextTab) ?? 'projects'
+  if (tab !== activeTab.value || isActiveTabDisabled.value) {
+    const failure = await router.replace({ query: { tab } })
+    if (failure) return
+  }
+  // 仅在主动切换时将滚出视口的面板带回；轮询、异常深链仍由定位逻辑处理。
+  const panel = detailPanel.value
+  if (!panel || focusId.value) return
+  const top = panel.getBoundingClientRect().top
+  const safeTop = Number.parseFloat(getComputedStyle(panel).scrollMarginTop)
+  if (top < safeTop || top > window.innerHeight / 2) panel.scrollIntoView({ block: 'start' })
 }
 
 function handleFocusObject(payload: { tab: HostDetailTabId; objectId: string }) {
+  if (payload.tab === activeTab.value && payload.objectId === focusId.value) {
+    scrollToFocusedObject()
+    return
+  }
   router.push({
     path: `/hosts/${hostId.value}`,
     query: {
@@ -337,19 +352,14 @@ function handleSitesSourceChange(next: string) {
 }
 
 function clearFocus() {
-  const nextQuery: Record<string, string> = {}
-  if (typeof route.query.tab === 'string') {
-    nextQuery.tab = route.query.tab
-  }
-  router.replace({
-    path: `/hosts/${hostId.value}`,
-    query: nextQuery,
-  })
+  const query = { ...route.query }
+  delete query.focus
+  void router.replace({ query })
 }
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-[1440px] space-y-3 pb-8">
+  <div class="host-workbench min-w-0 space-y-3 pb-8" :style="{ '--host-top': isLooseleaf ? '2.75rem' : '3rem' }">
     <!-- 加载中 / 连接异常 / 未找到主机的兜底卡片 -->
     <InkCard
       v-if="isDetailLoading"
@@ -424,17 +434,17 @@ function clearFocus() {
     </InkCard>
 
     <template v-else>
-      <!-- 顶部粘性主机身份条 + 断联/旧样本警示 + 异常直达条 -->
       <HostHeaderBar
         :host="host"
         :all-servers="allServers"
         :active-tab="activeTab"
         @jump-anomaly="handleFocusObject"
         @switch-host="handleSwitchHost"
+        @select-tab="selectTab"
       />
 
-      <!-- 左侧轻量分组折叠导航 + 右侧主内容区（尊重插件开关；窄屏自动降级为单行横滑条） -->
-      <div class="flex flex-col gap-4 lg:flex-row lg:items-start">
+      <!-- 由可用宽度决定是否展开侧栏，兼顾全局导航和停靠的 AI 抽屉。 -->
+      <div class="workspace flex min-w-0 flex-col gap-3">
         <HostDetailNav
           :tabs="visibleTabs"
           :active-tab="isActiveTabDisabled ? '' : activeTab"
@@ -443,99 +453,102 @@ function clearFocus() {
           @select="selectTab"
         />
 
-        <section class="min-w-0 flex-1 space-y-3">
-          <!-- 异常直达聚焦提示条（纸墨荧光笔 / Geist 蓝色 Note） -->
-        <div
-          v-if="focusId && !isActiveTabDisabled"
-          class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs"
-          :class="
-            isLooseleaf
-              ? 'll-marker-highlight ll-ink-shadow-sm rounded-[var(--ll-radius)] border-[1.5px] border-[var(--ll-border-strong)] text-ink'
-              : 'rounded-lg border border-[var(--ds-blue-400)] bg-[var(--ds-blue-100)] text-[var(--ds-blue-900)]'
-          "
+        <section
+          id="host-tab-panel" ref="detailPanel" :key="host.id" role="tabpanel"
+          :aria-label="`${host.name} · ${activeTabDef.label}`" tabindex="0"
+          class="min-w-0 flex-1 space-y-3"
         >
-          <div class="flex min-w-0 items-center gap-1.5">
+          <div
+            v-if="focusId && !isActiveTabDisabled"
+            class="focus-bar sticky z-10 flex items-center gap-2 bg-background px-2 py-1 text-xs sm:px-3"
+            :class="isLooseleaf
+              ? 'll-marker-highlight ll-ink-shadow-sm rounded-[var(--ll-radius)] border-[1.5px] border-[var(--ll-border-strong)] text-ink'
+              : 'rounded-lg border border-[var(--ds-blue-400)] bg-[var(--ds-blue-100)] text-[var(--ds-blue-900)]'"
+          >
             <Crosshair class="h-3.5 w-3.5 shrink-0" />
-            <span>
-              已从异常直达定位至此对象：
-              <strong class="font-mono-num font-semibold">{{ focusDisplayLabel }}</strong>
-            </span>
-          </div>
-          <div class="flex shrink-0 items-center gap-1.5">
-            <Button
-              size="xs"
-              variant="ghost"
-              class="h-6 px-2 text-[11px]"
-              @click="scrollToFocusedObject"
-            >
+            <div class="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline" role="status" :title="focusDisplayLabel">
+              <span class="truncate sm:shrink-0">{{ activeTabDef.label }} · {{ focusNotFound ? '未能定位' : '定位' }}：</span>
+              <strong class="truncate font-mono-num font-semibold">{{ focusDisplayLabel }}</strong>
+            </div>
+            <Button size="sm" variant="ghost" class="max-sm:min-h-10" @click="scrollToFocusedObject">
               重新定位
             </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              class="h-6 px-2 text-[11px]"
-              @click="clearFocus"
-            >
-              <X class="h-3 w-3" />
-              关闭聚焦
+            <Button size="sm" variant="outline" class="max-sm:size-10" aria-label="关闭聚焦" @click="clearFocus">
+              <X class="h-3.5 w-3.5" />
+              <span class="hidden sm:inline">关闭聚焦</span>
             </Button>
           </div>
-        </div>
 
-        <!-- 若通过旧链接/异常直达访问已停用插件栏目，展示清晰的纸墨降级提示卡 -->
-        <HostTabDisabledCard
-          v-if="isActiveTabDisabled"
-          :plugin-ids="activeTabPluginIds"
-          :tab-label="activeTabDef.label"
-          @back-to-kernel="selectTab('projects')"
-        />
-
-        <!-- 核心常驻栏目与已注册插件动态页签面板 -->
-        <template v-else>
-          <HostProjectsTab
-            v-if="activeTab === 'projects'"
-            :host="host"
-            :focus-id="focusId"
-            @focus-object="handleFocusObject"
+          <!-- 若通过旧链接/异常直达访问已停用插件栏目，展示清晰的纸墨降级提示卡 -->
+          <HostTabDisabledCard
+            v-if="isActiveTabDisabled"
+            :plugin-ids="activeTabPluginIds"
+            :tab-label="activeTabDef.label"
+            @back-to-kernel="selectTab('projects')"
           />
 
-          <HostSitesTab
-            v-else-if="activeTab === 'sites'"
-            :key="host.id"
-            :host="host"
-            :nginx-sites="detail.nginxSites"
-            :collector-state="detail.collectorStatus?.nginx"
-            :focus-id="focusId"
-            :default-source="sitesSource"
-            @source-change="handleSitesSourceChange"
-          />
+          <!-- 核心常驻栏目与已注册插件动态页签面板 -->
+          <template v-else>
+            <HostProjectsTab
+              v-if="activeTab === 'projects'"
+              :host="host"
+              :focus-id="focusId"
+              @focus-object="handleFocusObject"
+            />
 
-          <HostProcessesTab
-            v-else-if="activeTab === 'processes'"
-            :host="host"
-            :focus-id="focusId"
-            @focus-object="handleFocusObject"
-          />
+            <HostSitesTab
+              v-else-if="activeTab === 'sites'"
+              :key="host.id"
+              :host="host"
+              :nginx-sites="detail.nginxSites"
+              :collector-state="detail.collectorStatus?.nginx"
+              :focus-id="focusId"
+              :default-source="sitesSource"
+              @source-change="handleSitesSourceChange"
+            />
 
-          <HostAuditTab
-            v-else-if="activeTab === 'audit'"
-            :host="host"
-          />
+            <HostProcessesTab
+              v-else-if="activeTab === 'processes'"
+              :host="host"
+              :focus-id="focusId"
+              @focus-object="handleFocusObject"
+            />
 
-          <HostSettingsTab
-            v-else-if="activeTab === 'settings'"
-            :host="host"
-          />
+            <HostAuditTab
+              v-else-if="activeTab === 'audit'"
+              :host="host"
+            />
 
-          <component
-            :is="activePluginTab.component"
-            v-else-if="activePluginTab"
-            v-bind="activePluginTabProps"
-            @focus-object="handleFocusObject"
-          />
-        </template>
+            <HostSettingsTab
+              v-else-if="activeTab === 'settings'"
+              :host="host"
+            />
+
+            <component
+              :is="activePluginTab.component"
+              v-else-if="activePluginTab"
+              v-bind="activePluginTabProps"
+              @focus-object="handleFocusObject"
+            />
+          </template>
         </section>
       </div>
     </template>
   </div>
 </template>
+
+<style scoped>
+.host-workbench { container: host / inline-size; }
+.workspace { --panel-top: calc(var(--host-top) + 52px); }
+#host-tab-panel { scroll-margin-top: calc(var(--panel-top) + 8px); }
+.focus-bar { top: var(--panel-top); }
+.workspace :deep([data-focus-id]) { scroll-margin-top: calc(var(--panel-top) + 56px); }
+@container host (min-width: 1040px) {
+  .workspace {
+    --panel-top: calc(var(--host-top) + 8px);
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 16px;
+  }
+}
+</style>

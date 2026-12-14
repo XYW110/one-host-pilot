@@ -207,6 +207,23 @@ const pendingScope = ref<ChatScope | null>(null)
 const draftModel = ref<string>('')
 const draftThinkingEffort = ref<ClaudeThinkingEffort | ''>('')
 
+// Drafts, especially selected logs, are local to one session and never persisted.
+const composerDrafts = ref(new Map<string, string>())
+const composerDraft = computed({
+  get: () => composerDrafts.value.get(activeSessionId.value) ?? '',
+  set: (text: string) => {
+    if (text) composerDrafts.value.set(activeSessionId.value, text)
+    else composerDrafts.value.delete(activeSessionId.value)
+  },
+})
+const draftOpened = ref(0)
+const preparingDraft = ref(false)
+
+function clearComposerDrafts() {
+  composerDrafts.value = new Map()
+  draftOpened.value = 0
+}
+
 const hasBootstrapped = ref<boolean>(false)
 const loadingSessions = ref<boolean>(false)
 const loadingActiveSession = ref<boolean>(false)
@@ -1001,6 +1018,7 @@ function setActiveThinkingEffort(nextEffort: ClaudeThinkingEffort): void {
 async function deleteSession(sessionId: string): Promise<void> {
   try {
     await claudeApi.deleteSession(sessionId)
+    composerDrafts.value.delete(sessionId)
     sessions.value = sessions.value.filter((s) => s.id !== sessionId)
     const nextMap = { ...sessionDetails.value }
     delete nextMap[sessionId]
@@ -1029,6 +1047,9 @@ async function cleanupSessions(
     await refreshSessions()
     // Prune local detail cache for deleted sessions
     const liveIds = new Set(sessions.value.map((s) => s.id))
+    for (const id of composerDrafts.value.keys()) {
+      if (id && !liveIds.has(id)) composerDrafts.value.delete(id)
+    }
     const nextDetails: Record<string, ClaudeSessionDetailDTO> = {}
     for (const [id, detail] of Object.entries(sessionDetails.value)) {
       if (liveIds.has(id)) nextDetails[id] = detail
@@ -1724,6 +1745,52 @@ async function decideApproval(
   }
 }
 
+// Contextual helpers prepare an editable message; they never call sendMessage.
+async function openDraftWithScope(scope: ChatScope, prompt: string): Promise<boolean> {
+  const text = prompt.trim()
+  if (!text || preparingDraft.value) return false
+  const ops = useOpsStore()
+  if (isResponding.value || compactingSession.value) {
+    ops.setFeedback('warn', '请等当前 AI 任务完成后再准备排查草稿。')
+    return false
+  }
+  preparingDraft.value = true
+  const drafts = composerDrafts.value
+  try {
+    await bootstrap()
+    if (!isConfigured.value) {
+      ops.setFeedback('warn', '请先在系统设置中配置 AI 助手。')
+      return false
+    }
+    if (scope.type === 'host') {
+      const policy = scope.targetId && await loadHostPolicy(scope.targetId)
+      if (!policy || policy.hostId !== scope.targetId || policy.permissionTier === 'disabled') {
+        ops.setFeedback('warn', '当前主机未开放 AI 排查。')
+        return false
+      }
+    }
+    if (drafts !== composerDrafts.value || isResponding.value) return false
+    const session = await openWithScope(scope)
+    if (!session || session.id !== activeSessionId.value || drafts !== composerDrafts.value ||
+      session.scope.type !== scope.type || (session.scope.targetId ?? '') !== (scope.targetId ?? '')) {
+      ops.setFeedback('warn', '无法打开目标会话，未填入排查内容。')
+      return false
+    }
+    if (composerDraft.value.trim() && composerDraft.value.trim() !== text) {
+      ops.setFeedback('warn', '该会话有未发送内容，请先处理原草稿。')
+      return false
+    }
+    composerDraft.value = text
+    draftOpened.value++
+    return true
+  } catch {
+    ops.setFeedback('error', '无法确认目标会话或权限，未填入排查内容。')
+    return false
+  } finally {
+    preparingDraft.value = false
+  }
+}
+
 async function askWithScope(
   scope: ChatScope,
   prompt: string,
@@ -1852,6 +1919,11 @@ export function useClaudeStore() {
     refreshSessions,
     loadSessionDetail,
     openWithScope,
+    openDraftWithScope,
+    composerDraft,
+    clearComposerDrafts,
+    draftOpened,
+    preparingDraft,
     askWithScope,
     createSession,
     selectSession,

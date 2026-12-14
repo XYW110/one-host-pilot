@@ -52,6 +52,7 @@ html[data-skin='looseleaf'] {
 
   /* Accent & Chisel Highlighter */
   --ll-marker: #245a4f;
+  --ll-trend: #087d5a;
   --ll-marker-hover: #1c483f;
   --ll-marker-fg: #fdfaf2;
   --ll-marker-soft: rgba(36, 90, 79, 0.13);
@@ -155,6 +156,7 @@ html.dark[data-skin='looseleaf'] {
 
   /* Accent & Chalk Highlighter */
   --ll-marker: #6cb7a4;
+  --ll-trend: #29ae84;
   --ll-marker-hover: #7fc6b4;
   --ll-marker-fg: #101514;
   --ll-marker-soft: rgba(108, 183, 164, 0.18);

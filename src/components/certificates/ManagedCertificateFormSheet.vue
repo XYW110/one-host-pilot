@@ -130,6 +130,16 @@ const dnsAccountOptions = computed<SelectOption[]>(() => [
   })),
 ])
 
+const usingStaging = computed(() =>
+  props.acmeAccounts.some((a) => a.id === acmeAccountId.value && a.caProvider === 'letsencrypt_staging'),
+)
+
+const disabledDnsDomain = computed(() => parsedDomains.value.find((domain) => {
+  const rule = perDomainOverrides.value[domain]
+  const accountId = (rule?.enabled && rule.dnsAccountId) || defaultDnsAccountId.value
+  return props.dnsAccounts.some((a) => a.id === accountId && !a.enabled)
+}))
+
 const importDomainOptions = computed<SelectOption[]>(() => [
   { value: '', label: '选择已有注册域…' },
   ...registeredDomains.value.map((d) => ({
@@ -155,13 +165,20 @@ const effectiveCnameItems = computed<VerifyCNAMEDelegationItemInput[]>(() => {
     const ov = perDomainOverrides.value[dom]
     const mode = ov?.enabled ? ov.mode : validationMode.value
     if (mode !== 'cname_delegation') continue
-    const target = (ov?.enabled && ov.delegationTargetFqdn.trim()) || delegationTargetFqdn.value.trim()
+    const target = (ov?.enabled && ov.delegationTargetFqdn.trim()) ||
+      (validationMode.value === 'cname_delegation' ? delegationTargetFqdn.value.trim() : '')
     items.push({
       domain: dom,
       delegationTargetFqdn: target,
     })
   }
   return items
+})
+
+watch(effectiveCnameItems, () => {
+  cnameResults.value = []
+  cnameSummaryMsg.value = null
+  cnameVerifyError.value = null
 })
 
 function resetFromProps() {
@@ -360,25 +377,29 @@ async function handleVerifyCname() {
   cnameSummaryMsg.value = null
   cnameResults.value = []
 
-  const validItems = effectiveCnameItems.value.filter((it) => it.delegationTargetFqdn.trim() !== '')
-  if (validItems.length === 0) {
-    cnameVerifyError.value = '请先为需要 CNAME 验证委派的域名填写委派目标 FQDN。'
+  const items = effectiveCnameItems.value
+  if (!items.length || items.some((it) => !it.delegationTargetFqdn)) {
+    cnameVerifyError.value = '请先填写所有 CNAME 委派目标，再检测是否生效。'
     return
   }
 
   verifyingCname.value = true
   try {
-    const resp = await certStore.verifyCnameDelegation({ items: validItems })
+    const resp = await certStore.verifyCnameDelegation({ items })
+    if (items !== effectiveCnameItems.value) return
     cnameResults.value = resp.results
     cnameSummaryMsg.value = resp.message
   } catch (err) {
-    cnameVerifyError.value = err instanceof Error ? err.message : 'CNAME 委派检测失败'
+    if (items === effectiveCnameItems.value) {
+      cnameVerifyError.value = err instanceof Error ? err.message : 'CNAME 委派检测失败'
+    }
   } finally {
     verifyingCname.value = false
   }
 }
 
 async function handleSubmit() {
+  if (saving.value) return
   formError.value = null
   const domains = parsedDomains.value
   if (domains.length === 0) {
@@ -395,9 +416,18 @@ async function handleSubmit() {
     return
   }
 
+  const missingCname = effectiveCnameItems.value.find((item) => !item.delegationTargetFqdn)
+  if (missingCname) {
+    formError.value = `请为 ${missingCname.domain} 填写 CNAME 委派目标。`
+    return
+  }
   const rules: CertificateDomainValidationRule[] = []
   for (const dom of domains) {
     const ov = perDomainOverrides.value[dom]
+    if (!defaultDnsAccountId.value && !(ov?.enabled && ov.dnsAccountId)) {
+      formError.value = `请选择默认共享 DNS 账号，或为 ${dom} 单独指定账号。`
+      return
+    }
     if (ov?.enabled) {
       rules.push({
         domain: dom,
@@ -447,14 +477,15 @@ async function handleSubmit() {
   <Sheet
     :open="open"
     size="lg"
+    class="cert-sheet"
     :title="isEdit ? `编辑托管证书 · ${editingCert?.name}` : '新建托管证书'"
-    description="支持从已有注册域 / 主机名入口快捷带入，或手工录入单域、多域 SAN 与通配符域名；统一采用 DNS-01 与可选 CNAME 验证委派。"
+    description="保存后进入证书详情，可检查 DNS 验证、发起签发并配置部署目标。"
     @update:open="emit('update:open', $event)"
   >
-    <form id="managed-cert-form" class="space-y-4 text-xs" @submit.prevent="handleSubmit">
+    <form id="managed-cert-form" class="space-y-4 text-[13px]" @submit.prevent="handleSubmit">
       <div
         v-if="!isEdit && prefill && (prefill.domains?.length || prefill.registeredDomainId || prefill.hostnameEndpointId)"
-        class="flex items-start gap-2 rounded-md border border-[var(--ll-marker-border)] bg-muted/30 px-3 py-2 text-[11.5px] text-ink-2"
+        class="flex items-start gap-2 rounded-md border border-[var(--ll-marker-border)] bg-muted/30 px-3 py-2 text-[13px] text-ink-2"
       >
         <Sparkles class="mt-0.5 h-3.5 w-3.5 shrink-0 text-marker" />
         <div class="min-w-0">
@@ -466,41 +497,44 @@ async function handleSubmit() {
       <!-- 双轨域名接入 -->
       <section class="space-y-2.5 rounded-lg border border-border bg-muted/15 p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <span class="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink">
             <Globe class="h-3.5 w-3.5 text-ink-muted" />
-            <span>覆盖域名（双轨接入）</span>
+            <span>覆盖域名</span>
           </span>
           <div
             v-if="isDomainsEnabled && (registeredDomains.length > 0 || hostnameEndpoints.length > 0)"
             role="group"
             aria-label="域名来源"
-            class="inline-flex rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-0.5 text-[11px]"
+            class="inline-flex flex-wrap rounded-md border border-border bg-muted p-0.5"
           >
             <button
               type="button"
               class="cursor-pointer rounded-[4px] px-2 py-0.5 font-medium transition-all"
-              :class="inputMode === 'manual' ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]' : 'text-ink-muted hover:text-ink'"
+              :class="inputMode === 'manual' ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]' : 'text-ink-muted hover:text-ink'"
+              :aria-pressed="inputMode === 'manual'"
               @click="inputMode = 'manual'"
             >
-              手工录入
+              手动输入
             </button>
             <button
               v-if="registeredDomains.length > 0"
               type="button"
               class="cursor-pointer rounded-[4px] px-2 py-0.5 font-medium transition-all"
-              :class="inputMode === 'import_domain' ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]' : 'text-ink-muted hover:text-ink'"
+              :class="inputMode === 'import_domain' ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]' : 'text-ink-muted hover:text-ink'"
+              :aria-pressed="inputMode === 'import_domain'"
               @click="inputMode = 'import_domain'"
             >
-              从注册域带入
+              注册域
             </button>
             <button
               v-if="hostnameEndpoints.length > 0"
               type="button"
               class="cursor-pointer rounded-[4px] px-2 py-0.5 font-medium transition-all"
-              :class="inputMode === 'import_endpoint' ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]' : 'text-ink-muted hover:text-ink'"
+              :class="inputMode === 'import_endpoint' ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]' : 'text-ink-muted hover:text-ink'"
+              :aria-pressed="inputMode === 'import_endpoint'"
               @click="inputMode = 'import_endpoint'"
             >
-              从主机名入口带入
+              主机名入口
             </button>
           </div>
         </div>
@@ -509,14 +543,15 @@ async function handleSubmit() {
         <div v-if="inputMode === 'import_domain'" class="space-y-2 rounded-md border border-border/80 bg-card p-2.5">
           <div class="flex flex-wrap items-center gap-2">
             <Select
+              content-class="cert-options"
               :model-value="selectedImportDomainId"
               :options="importDomainOptions"
               placeholder="选择注册域"
               aria-label="选择注册域"
-              class="min-w-[220px] flex-1"
+              class="min-w-0 flex-[1_1_210px]"
               @update:model-value="applyImportRegisteredDomain"
             />
-            <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-2">
+            <label class="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-ink-2">
               <Switch
                 :model-value="includeWildcardOnImport"
                 aria-label="同时覆盖泛域名"
@@ -525,7 +560,7 @@ async function handleSubmit() {
               <span>含泛域名 (*.domain)</span>
             </label>
           </div>
-          <p class="text-[11px] text-ink-muted">
+          <p class="text-[13px] text-ink-muted">
             将自动带入该注册域及已绑定的共享 DNS 账号，你仍可在下方增删多域 SAN。
           </p>
         </div>
@@ -533,6 +568,7 @@ async function handleSubmit() {
         <!-- 从主机名入口快捷带入 -->
         <div v-if="inputMode === 'import_endpoint'" class="space-y-2 rounded-md border border-border/80 bg-card p-2.5">
           <Select
+            content-class="cert-options"
             :model-value="selectedImportEndpointId"
             :options="importEndpointOptions"
             placeholder="选择主机名入口"
@@ -540,40 +576,33 @@ async function handleSubmit() {
             class="w-full"
             @update:model-value="applyImportHostnameEndpoint"
           />
-          <p class="text-[11px] text-ink-muted">
+          <p class="text-[13px] text-ink-muted">
             将带入入口 FQDN 并自动关联所属注册域的共享 DNS 账号；签发不会覆写该入口的只读 HTTPS 观测。
           </p>
         </div>
 
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">
-            域名列表（每行一个或逗号分隔，支持单域、多域 SAN 与通配符 *.example.com）
+          <span class="text-[13px] font-medium text-ink-muted">
+            域名（每行一个或用逗号分隔，支持通配符）
           </span>
           <textarea
             v-model="domainsText"
             rows="3"
-            class="font-mono-num w-full rounded-[6px] border border-border bg-card px-2.5 py-2 text-xs text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-[var(--ds-gray-alpha-600)]"
+            class="font-mono-num w-full rounded-[6px] border border-border bg-card px-2.5 py-2 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-marker"
             placeholder="example.com&#10;*.example.com"
           />
         </label>
 
         <div v-if="parsedDomains.length > 0" class="flex flex-wrap items-center gap-1.5">
-          <Badge
-            v-for="dom in parsedDomains"
-            :key="dom"
-            :variant="dom.startsWith('*.') ? 'default' : 'secondary'"
-            size="xs"
-            mono
-          >
-            {{ dom }}
-          </Badge>
+          <span class="text-ink-muted">共 {{ parsedDomains.length }} 个域名</span>
+          <span v-for="dom in parsedDomains" :key="dom" class="font-mono-num rounded bg-muted px-1.5 py-0.5">{{ dom }}</span>
         </div>
       </section>
 
       <!-- 基本信息与密钥算法 -->
       <section class="grid gap-3 sm:grid-cols-2">
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">证书名称（留空默认主域名）</span>
+          <span class="text-[13px] font-medium text-ink-muted">证书名称（留空默认主域名）</span>
           <Input
             v-model="name"
             size="sm"
@@ -582,79 +611,85 @@ async function handleSubmit() {
         </label>
 
         <div class="space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">ACME 签发账户（必填）</span>
+          <span class="text-[13px] font-medium text-ink-muted">ACME 签发账户（必填）</span>
           <Select
+            content-class="cert-options"
             v-model="acmeAccountId"
             :options="acmeOptions"
             placeholder="选择 ACME 账户"
             aria-label="选择 ACME 账户"
             class="w-full"
           />
+          <p v-if="usingStaging" class="text-status-warn">测试 CA 签发的证书不受浏览器信任，仅用于演练。</p>
         </div>
       </section>
 
       <section class="space-y-1.5">
-        <span class="text-[11px] font-medium text-ink-muted">私钥算法</span>
+        <span class="text-[13px] font-medium text-ink-muted">私钥算法</span>
         <div
           role="group"
           aria-label="选择密钥算法"
-          class="grid grid-cols-3 gap-1.5 rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-1"
+          class="grid grid-cols-3 gap-1.5 rounded-[6px] border border-border bg-muted p-1"
         >
           <button
             v-for="algo in KEY_ALGO_LIST"
             :key="algo"
             type="button"
-            class="flex h-7 cursor-pointer items-center justify-center rounded-[4px] px-2 text-xs font-medium transition-all"
+            class="flex min-h-[32px] cursor-pointer items-center justify-center rounded-[4px] px-2 text-[13px] font-medium transition-all"
             :class="
               keyAlgorithm === algo
-                ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]'
+                ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]'
                 : 'text-ink-muted hover:text-ink'
             "
+            :aria-pressed="keyAlgorithm === algo"
             @click="keyAlgorithm = algo"
           >
             {{ CERT_KEY_ALGO_META[algo].shortLabel }}
           </button>
         </div>
-        <p class="text-[11px] text-ink-muted">{{ CERT_KEY_ALGO_META[keyAlgorithm].description }}</p>
+        <p class="text-[13px] text-ink-muted">{{ CERT_KEY_ALGO_META[keyAlgorithm].description }}</p>
       </section>
 
       <!-- DNS-01 验证方式与 CNAME 验证委派 -->
       <section class="space-y-3 rounded-lg border border-border bg-muted/15 p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <span class="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink">
             <Link2 class="h-3.5 w-3.5 text-ink-muted" />
-            <span>DNS-01 验证与 CNAME 验证委派</span>
+            <span>DNS-01 验证</span>
           </span>
           <div
             role="group"
             aria-label="默认验证模式"
-            class="inline-flex rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-0.5 text-[11px]"
+            class="inline-flex flex-wrap rounded-md border border-border bg-muted p-0.5"
           >
             <button
               type="button"
               class="cursor-pointer rounded-[4px] px-2 py-0.5 font-medium transition-all"
-              :class="validationMode === 'direct' ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]' : 'text-ink-muted hover:text-ink'"
+              :class="validationMode === 'direct' ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]' : 'text-ink-muted hover:text-ink'"
+              :aria-pressed="validationMode === 'direct'"
               @click="validationMode = 'direct'"
             >
-              直连 DNS 账号
+              直连 DNS
             </button>
             <button
               type="button"
               class="cursor-pointer rounded-[4px] px-2 py-0.5 font-medium transition-all"
-              :class="validationMode === 'cname_delegation' ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]' : 'text-ink-muted hover:text-ink'"
+              :class="validationMode === 'cname_delegation' ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]' : 'text-ink-muted hover:text-ink'"
+              :aria-pressed="validationMode === 'cname_delegation'"
               @click="validationMode = 'cname_delegation'"
             >
-              CNAME 验证委派
+              CNAME 委派
             </button>
           </div>
         </div>
 
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="space-y-1">
-            <span class="text-[11px] font-medium text-ink-muted">
+            <span class="text-[13px] font-medium text-ink-muted">
               {{ validationMode === 'cname_delegation' ? '委派目标所属共享 DNS 账号' : '默认共享 DNS 账号' }}
             </span>
             <Select
+              content-class="cert-options"
               v-model="defaultDnsAccountId"
               :options="dnsAccountOptions"
               placeholder="选择共享 DNS 账号"
@@ -664,7 +699,7 @@ async function handleSubmit() {
           </div>
 
           <label v-if="validationMode === 'cname_delegation'" class="block space-y-1">
-            <span class="text-[11px] font-medium text-ink-muted">默认 CNAME 委派目标 FQDN</span>
+            <span class="text-[13px] font-medium text-ink-muted">默认 CNAME 委派目标 FQDN</span>
             <Input
               v-model="delegationTargetFqdn"
               size="sm"
@@ -674,11 +709,18 @@ async function handleSubmit() {
           </label>
         </div>
 
-        <!-- 单域验证规则覆写（混合多域或局部 CNAME 委派） -->
-        <div v-if="parsedDomains.length > 0" class="space-y-2 border-t border-border/70 pt-2.5">
-          <div class="text-[11px] font-medium text-ink-muted">
-            按域名单独配置（可选：用于跨账号多 SAN 或仅对部分域名启用 CNAME 委派）
-          </div>
+        <p class="text-ink-muted">
+          {{ validationMode === 'direct' ? '共享 DNS 账号需要有权为这些域名写入 TXT 记录。' : '请先在原 DNS 服务商添加下方的 CNAME 记录，验证时会在委派目标写入 TXT。' }}
+        </p>
+        <p v-if="disabledDnsDomain" role="status" class="text-status-warn">
+          {{ disabledDnsDomain }} 使用的 DNS 账号已停用。签发前请更换或启用该账号。
+        </p>
+        <details
+          v-if="parsedDomains.length"
+          :open="parsedDomains.some((d) => perDomainOverrides[d]?.enabled) || !defaultDnsAccountId"
+          class="space-y-2 border-t border-border/70 pt-2.5"
+        >
+          <summary class="cursor-pointer font-medium text-ink-2">按域名单独配置 DNS 账号或 CNAME 委派（可选）</summary>
           <div class="space-y-2">
             <div
               v-for="dom in parsedDomains"
@@ -701,7 +743,7 @@ async function handleSubmit() {
                     }}
                   </Badge>
                 </div>
-                <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-muted">
+                <label class="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-ink-muted">
                   <span>单独配置</span>
                   <Switch
                     :model-value="getDomainOverride(dom).enabled"
@@ -711,8 +753,9 @@ async function handleSubmit() {
                 </label>
               </div>
 
-              <div v-if="getDomainOverride(dom).enabled" class="mt-2.5 grid gap-2 sm:grid-cols-3">
+              <div v-if="getDomainOverride(dom).enabled" class="mt-2.5 grid gap-2 sm:grid-cols-2">
                 <Select
+                  content-class="cert-options"
                   :model-value="getDomainOverride(dom).mode"
                   :options="[
                     { value: 'direct', label: '直连 DNS-01' },
@@ -726,6 +769,7 @@ async function handleSubmit() {
                   "
                 />
                 <Select
+                  content-class="cert-options"
                   :model-value="getDomainOverride(dom).dnsAccountId"
                   :options="dnsAccountOptions"
                   size="xs"
@@ -738,6 +782,8 @@ async function handleSubmit() {
                   :model-value="getDomainOverride(dom).delegationTargetFqdn"
                   size="sm"
                   mono
+                  class="sm:col-span-2"
+                  aria-label="单域 CNAME 委派目标"
                   placeholder="委派目标 FQDN"
                   @update:model-value="
                     updateDomainOverrideField(dom, 'delegationTargetFqdn', String($event))
@@ -746,17 +792,17 @@ async function handleSubmit() {
               </div>
             </div>
           </div>
-        </div>
+        </details>
 
         <!-- CNAME 配置指引与一键生效检测 -->
         <div
           v-if="effectiveCnameItems.length > 0"
-          class="space-y-2.5 rounded-md border border-[var(--ds-blue-400)] bg-[var(--ds-blue-100)]/40 p-3"
+          class="space-y-2.5 rounded-md border border-[var(--ll-marker-border)] bg-[var(--ll-marker-soft)] p-3"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-ink">
-              <Sparkles class="h-3.5 w-3.5 text-[var(--ds-blue-900)]" />
-              <span>外部 DNS CNAME 委派配置指引</span>
+            <span class="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+              <Sparkles class="h-3.5 w-3.5 text-marker" />
+              <span>需添加的 CNAME 记录</span>
             </span>
             <Button
               type="button"
@@ -766,7 +812,7 @@ async function handleSubmit() {
               @click="handleVerifyCname"
             >
               <RefreshCw class="h-3 w-3" :class="verifyingCname ? 'animate-spin' : ''" />
-              <span>{{ verifyingCname ? '检测中…' : '一键检测 CNAME 是否生效' }}</span>
+              <span>{{ verifyingCname ? '检测中…' : '检测 CNAME 生效' }}</span>
             </Button>
           </div>
 
@@ -774,7 +820,7 @@ async function handleSubmit() {
             <div
               v-for="item in effectiveCnameItems"
               :key="item.domain"
-              class="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 bg-card px-2.5 py-1.5 font-mono-num text-[11px]"
+              class="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 bg-card px-2.5 py-1.5 font-mono-num text-[13px]"
             >
               <code class="min-w-0 break-all text-ink">
                 {{ computeAcmeChallengeFqdn(item.domain) }} CNAME {{ item.delegationTargetFqdn || '<请填写委派目标 FQDN>' }}
@@ -782,7 +828,7 @@ async function handleSubmit() {
               <button
                 v-if="item.delegationTargetFqdn"
                 type="button"
-                class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-ink-muted hover:bg-muted hover:text-ink"
+                class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-ink-muted hover:bg-muted hover:text-ink"
                 @click="copyGuidance(`${computeAcmeChallengeFqdn(item.domain)} CNAME ${item.delegationTargetFqdn}`)"
               >
                 <Check v-if="copiedGuidance === `${computeAcmeChallengeFqdn(item.domain)} CNAME ${item.delegationTargetFqdn}`" class="h-3 w-3 text-status-ok" />
@@ -792,21 +838,21 @@ async function handleSubmit() {
             </div>
           </div>
 
-          <p v-if="cnameVerifyError" class="text-[11px] text-status-danger">
+          <p v-if="cnameVerifyError" class="text-[13px] text-status-danger">
             {{ cnameVerifyError }}
           </p>
 
           <div v-if="cnameResults.length > 0" class="space-y-1.5 border-t border-border/60 pt-2">
-            <p v-if="cnameSummaryMsg" class="text-[11px] font-medium text-ink">
+            <p v-if="cnameSummaryMsg" class="text-[13px] font-medium text-ink">
               {{ cnameSummaryMsg }}
             </p>
             <div
               v-for="res in cnameResults"
               :key="res.domain"
-              class="flex items-start gap-2 rounded border px-2.5 py-1.5 text-[11px]"
+              class="flex items-start gap-2 rounded border px-2.5 py-1.5 text-[13px]"
               :class="
                 res.matched
-                  ? 'border-[var(--ds-green-400)] bg-[var(--ds-green-100)]/60 text-ink'
+                  ? 'border-[var(--ll-ok-border)] bg-status-ok-bg text-ink'
                   : 'border-[var(--ll-danger-border)] bg-status-danger-bg text-status-danger'
               "
             >
@@ -826,7 +872,7 @@ async function handleSubmit() {
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-medium text-ink">启用自动续期</div>
-            <div class="text-[11px] text-ink-muted">到期前自动巡检续签并按退避策略重试</div>
+            <div class="text-[13px] text-ink-muted">{{ autoRenew ? '巡检会自动签发、续期，并下发到启用的目标。' : '需手动签发、续期和下发。' }}</div>
           </div>
           <Switch
             :model-value="autoRenew"
@@ -836,7 +882,7 @@ async function handleSubmit() {
         </div>
 
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-ink-muted">提前续期天数（1–90 天，默认 30）</span>
+          <span class="text-[13px] font-medium text-ink-muted">提前续期天数（1–90 天，默认 30）</span>
           <Input
             v-model="renewBeforeDays"
             type="number"
@@ -847,29 +893,25 @@ async function handleSubmit() {
         </label>
       </section>
 
-      <div
-        v-if="formError"
-        class="flex items-start gap-2 rounded-md border border-[var(--ll-danger-border)] bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
-      >
-        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span>{{ formError }}</span>
-      </div>
     </form>
 
     <template #footer>
-      <div class="flex items-center justify-between gap-2">
-        <span class="inline-flex items-center gap-1 text-[11px] text-ink-muted">
-          <ShieldCheck class="h-3.5 w-3.5" />
-          <span>私钥仅在控制面加密落库，不覆盖探针观测</span>
+      <p v-if="formError" role="alert" class="mb-2 flex max-h-[20vh] items-start gap-2 overflow-auto text-[13px] text-status-danger">
+        <AlertTriangle :size="15" class="mt-0.5 shrink-0" />
+        {{ formError }}
+      </p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="inline-flex items-center gap-1 text-[12px] text-ink-muted">
+          <ShieldCheck :size="14" />私钥加密保存
         </span>
-        <div class="flex items-center gap-1.5">
+        <div class="ml-auto flex items-center gap-1.5">
           <Button type="button" size="xs" variant="ghost" @click="emit('update:open', false)">
             取消
           </Button>
           <Button type="submit" form="managed-cert-form" size="xs" variant="default" :disabled="saving">
             <RefreshCw v-if="saving" class="h-3 w-3 animate-spin" />
             <Save v-else class="h-3 w-3" />
-            <span>{{ saving ? '保存中…' : isEdit ? '保存修改' : '创建托管证书' }}</span>
+            <span>{{ saving ? '保存中…' : isEdit ? '保存修改' : '保存并查看详情' }}</span>
           </Button>
         </div>
       </div>

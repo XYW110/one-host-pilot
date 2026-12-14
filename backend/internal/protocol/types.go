@@ -388,6 +388,14 @@ type ServerNode struct {
 	ProbeNote           string        `json:"probeNote,omitempty"`
 }
 
+// HostTrendPoint is the compact CPU/memory projection used by the fleet overview.
+type HostTrendPoint struct {
+	At         string   `json:"at"`
+	CPUPct     *float64 `json:"cpuPct"`
+	MemPct     *float64 `json:"memPct"`
+	IsRepeated bool     `json:"isRepeated,omitempty"`
+}
+
 type ProbeSamplePoint struct {
 	At         string   `json:"at"`
 	CPUPct     *float64 `json:"cpuPct"`

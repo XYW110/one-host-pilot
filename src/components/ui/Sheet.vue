@@ -376,6 +376,8 @@ function onEscapeKeyDown(e: KeyboardEvent) {
         :class="
           cn(
             'fixed flex flex-col focus:outline-none focus-visible:outline-none focus-visible:shadow-none',
+            side === 'right' && 'max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-auto max-sm:max-h-[94dvh] max-sm:w-full max-sm:max-w-none max-sm:rounded-t-xl max-sm:border-t max-sm:pb-[env(safe-area-inset-bottom)]',
+            side === 'right' && size === 'full' && 'max-sm:h-dvh max-sm:max-h-dvh max-sm:rounded-none',
             sheetZClass,
             isLooseleaf ? 'll-surface-paper text-ink' : 'bg-card text-card-foreground',
             sideClasses,
@@ -491,6 +493,7 @@ function onEscapeKeyDown(e: KeyboardEvent) {
                   ? 'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border border-[var(--ll-border)] bg-surface text-ink-muted shadow-[var(--ll-shadow-sm)] transition-[background-color,color,transform,box-shadow] duration-120 hover:bg-surface-hover hover:text-ink active:translate-x-[1px] active:translate-y-[1px] active:shadow-none'
                   : 'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] border border-transparent text-muted-foreground transition-colors hover:bg-[var(--ds-gray-alpha-100)] hover:text-foreground focus-visible:outline-none focus-visible:shadow-[var(--ds-focus-ring)]'
               "
+              class="max-sm:min-h-[40px] max-sm:min-w-[40px]"
               aria-label="关闭抽屉"
             >
               <X class="h-4 w-4" />
@@ -499,13 +502,14 @@ function onEscapeKeyDown(e: KeyboardEvent) {
         </div>
 
         <!-- Scrollable Body -->
-        <div :class="cn('relative z-[2] min-h-0 flex-1 overflow-y-auto px-4 py-3', bodyClass)">
+        <div :class="cn('relative z-[2] min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3', bodyClass)">
           <slot />
         </div>
 
         <!-- Optional Footer -->
         <div
           v-if="$slots.footer"
+          class="max-sm:[&_button]:min-h-[40px] max-sm:[&>div]:flex-wrap"
           :class="
             isLooseleaf
               ? 'relative z-[2] shrink-0 border-t border-ink-border-subtle bg-paper-2/75 px-4 py-2.5'

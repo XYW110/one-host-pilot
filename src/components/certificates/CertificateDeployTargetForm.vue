@@ -286,6 +286,7 @@ function validateBeforeSubmit(): string | null {
 }
 
 async function handleSubmit() {
+  if (saving.value) return
   formError.value = null
   const errMsg = validateBeforeSubmit()
   if (errMsg) {
@@ -376,12 +377,12 @@ async function handleSubmit() {
 
 <template>
   <form
-    class="space-y-3 rounded-lg border border-[var(--ll-marker-border)] bg-card p-3.5 text-xs shadow-[var(--ll-shadow-sm)]"
+    class="space-y-3 rounded-lg border border-[var(--ll-marker-border)] bg-card p-3.5 text-[13px] shadow-[var(--ll-shadow-sm)]"
     @submit.prevent="handleSubmit"
   >
     <div class="flex items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-1.5">
-        <span class="text-[12.5px] font-semibold text-ink">
+        <span class="text-[13px] font-semibold text-ink">
           {{ isEditMode ? `编辑部署目标 · ${editingTarget?.name}` : '添加证书部署目标' }}
         </span>
         <Badge v-if="!isEditMode && prefill" variant="default" size="xs">已自动带入主机站点上下文</Badge>
@@ -399,29 +400,30 @@ async function handleSubmit() {
 
     <!-- 目标类型选择 -->
     <div class="space-y-1">
-      <span class="text-[11px] font-medium text-ink-muted">部署目标类型</span>
+      <span class="text-[13px] font-medium text-ink-muted">部署目标类型</span>
       <div
         role="group"
         aria-label="选择证书部署目标类型"
-        class="grid grid-cols-1 gap-1.5 rounded-[6px] border border-border bg-[var(--ds-gray-100)] p-1 sm:grid-cols-3"
+        class="grid grid-cols-1 gap-1.5 rounded-[6px] border border-border bg-muted p-1 sm:grid-cols-3"
       >
         <button
           v-for="tt in TARGET_TYPES"
           :key="tt"
           type="button"
           :disabled="isEditMode"
-          class="flex h-7 cursor-pointer items-center justify-center gap-1 rounded-[4px] px-2 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex min-h-[32px] cursor-pointer items-center justify-center gap-1 rounded-[4px] px-2 text-[13px] font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50"
           :class="
             targetType === tt
-              ? 'bg-card text-ink shadow-[var(--ds-shadow-small)]'
+              ? 'bg-card text-ink shadow-[var(--ll-shadow-sm)]'
               : 'text-ink-muted hover:text-ink'
           "
+          :aria-pressed="targetType === tt"
           @click="targetType = tt"
         >
           <span class="truncate">{{ CERT_DEPLOY_TARGET_TYPE_META[tt].label }}</span>
         </button>
       </div>
-      <p class="text-[10.5px] text-ink-muted">
+      <p class="text-[12px] text-ink-muted">
         {{ CERT_DEPLOY_TARGET_TYPE_META[targetType].description }}
       </p>
     </div>
@@ -429,8 +431,9 @@ async function handleSubmit() {
     <!-- 主机与名称 -->
     <div class="grid gap-2.5 sm:grid-cols-2">
       <div class="space-y-1">
-        <span class="block text-[11px] font-medium text-ink-muted">目标受管主机（必填）</span>
+        <span class="block text-[13px] font-medium text-ink-muted">目标受管主机（必填）</span>
         <Select
+          content-class="cert-options"
           v-if="hostOptions.length > 0"
           :model-value="hostId"
           :options="hostOptions"
@@ -440,11 +443,11 @@ async function handleSubmit() {
           class="w-full"
           @update:model-value="hostId = $event"
         />
-        <p v-else class="text-[11px] text-status-warn">暂无已纳管的受管主机，请先登记主机。</p>
+        <p v-else class="text-[13px] text-status-warn">暂无已纳管的受管主机，请先登记主机。</p>
       </div>
 
       <label class="block space-y-1">
-        <span class="text-[11px] font-medium text-ink-muted">目标名称（留空自动命名）</span>
+        <span class="text-[13px] font-medium text-ink-muted">目标名称（留空自动命名）</span>
         <Input
           v-model="name"
           size="sm"
@@ -455,7 +458,7 @@ async function handleSubmit() {
 
     <div
       v-if="selectedHost && selectedHost.probeStatus === 'disconnected'"
-      class="flex items-center gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg px-2.5 py-1.5 text-[11px] text-status-warn"
+      class="flex items-center gap-1.5 rounded border border-[var(--ll-warn-border)] bg-status-warn-bg px-2.5 py-1.5 text-[13px] text-status-warn"
     >
       <ShieldAlert class="h-3.5 w-3.5 shrink-0" />
       <span>
@@ -485,11 +488,11 @@ async function handleSubmit() {
     />
 
     <!-- 启用开关 -->
-    <div class="flex items-center justify-between rounded-md border border-border/80 bg-muted/20 px-3 py-2">
+    <div class="flex items-center justify-between gap-3 rounded-md border border-border/80 bg-muted/20 px-3 py-2">
       <div class="space-y-0.5">
-        <div class="text-xs font-medium text-ink">启用此部署目标</div>
-        <div class="text-[10.5px] text-ink-muted">
-          启用后将参与批量下发及后续自动续期分发；停用仅暂停下发，不删除目标机文件。
+        <div class="text-[13px] font-medium text-ink">启用此部署目标</div>
+        <div class="text-[12px] text-ink-muted">
+          保存配置不会立即下发。启用后可手动下发，也会参与自动签发与续期后的分发。停用不删除主机文件。
         </div>
       </div>
       <Switch
@@ -499,9 +502,9 @@ async function handleSubmit() {
       />
     </div>
 
-    <p v-if="formError" class="text-[11px] text-status-danger">{{ formError }}</p>
+    <p v-if="formError" role="alert" class="text-[13px] text-status-danger">{{ formError }}</p>
 
-    <div class="flex items-center justify-end gap-1.5 border-t border-border pt-2.5">
+    <div class="flex flex-wrap items-center justify-end gap-1.5 border-t border-border pt-2.5">
       <Button type="button" size="xs" variant="ghost" @click="emit('cancel')">取消</Button>
       <Button type="submit" size="xs" variant="default" :disabled="saving || hostOptions.length === 0">
         <RefreshCw v-if="saving" class="h-3 w-3 animate-spin" />
@@ -514,7 +517,7 @@ async function handleSubmit() {
                 ? '二次确认并保存目标'
                 : isEditMode
                   ? '保存修改'
-                  : '添加目标'
+                  : '保存目标'
           }}
         </span>
       </Button>

@@ -697,6 +697,56 @@ func (m *MemStore) ListHosts(_ context.Context, now time.Time) ([]protocol.Serve
 	return nodes, nil
 }
 
+func (m *MemStore) ListRuntimeIndex(_ context.Context) ([]RuntimeIndexItem, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	items := make([]RuntimeIndexItem, 0)
+	for _, p := range m.plugins {
+		if !p.Enabled {
+			continue
+		}
+		for host, inv := range m.inventories {
+			switch p.ID {
+			case "docker":
+				for _, c := range inv.DockerContainers {
+					if c.Name != "" {
+						items = append(items, RuntimeIndexItem{host, p.ID, dockerObjectID(host, c.ID, c.Name), c.Name})
+					}
+				}
+			case "systemd":
+				for _, u := range inv.SystemdUnits {
+					if u.Name != "" {
+						items = append(items, RuntimeIndexItem{host, p.ID, u.Name, u.Name})
+					}
+				}
+			}
+		}
+	}
+	return items, nil
+}
+
+func (m *MemStore) ListHostTrends(_ context.Context, limit int) (map[string][]protocol.HostTrendPoint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	trends := make(map[string][]protocol.HostTrendPoint)
+	for id := range m.hosts {
+		snaps := m.snapshots[id]
+		if len(snaps) > limit {
+			snaps = snaps[len(snaps)-limit:]
+		}
+		for _, s := range snaps {
+			trends[id] = append(trends[id], protocol.HostTrendPoint{
+				At:         s.CollectedAt.UTC().Format(time.RFC3339),
+				CPUPct:     s.Metrics.CPUPct,
+				MemPct:     ComputeMemPct(s.Metrics.MemUsedGB, s.Metrics.MemTotalGB),
+				IsRepeated: s.IsRepeatedSample,
+			})
+		}
+	}
+	return trends, nil
+}
+
 func (m *MemStore) GetHost(_ context.Context, hostID string, now time.Time) (*protocol.ServerNode, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
