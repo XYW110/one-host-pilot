@@ -197,6 +197,11 @@ export interface ClaudeHostPolicyDTO {
   debugShellActive: boolean
   debugShellExpiresAt?: string
   debugShellRemainingSec: number
+  breakGlassEnabled: boolean
+  breakGlassActive: boolean
+  breakGlassExpiresAt?: string | null
+  breakGlassRemainingSec: number
+  breakGlassReason?: string
   hostNote: string
   updatedAt?: string
 }
@@ -213,6 +218,44 @@ export interface UpdateClaudeHostPolicyRequest {
 export interface ToggleClaudeDebugShellRequest {
   enabled: boolean
   ttlMinutes?: number
+}
+
+export interface BreakGlassChallengeRequest {
+  password: string
+  durationMinutes: number
+  reason: string
+}
+
+export interface BreakGlassChallengeResponse {
+  challengeToken: string
+  expiresAt: string
+  hostId: string
+  hostName: string
+  durationMinutes: number
+  reason: string
+}
+
+export interface BreakGlassEnableRequest {
+  challengeToken: string
+  password: string
+  confirmRisk: true
+}
+
+export interface BreakGlassEmergencyStopResponse {
+  ok: boolean
+  clearedHosts: number
+  cancelledRuns: number
+  rejectedApprovals: number
+  globalWriteKillSwitch: boolean
+  message: string
+}
+
+export interface ActiveBreakGlassHost {
+  hostId: string
+  hostName: string
+  remainingSec: number
+  reason: string
+  expiresAt: string | null
 }
 
 /* ============================================================================

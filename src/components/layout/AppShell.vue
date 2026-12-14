@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Globe,
   Layers,
+  Loader2,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -29,7 +30,7 @@ import ClaudeLiveTerminalPip from '@/components/claude/ClaudeLiveTerminalPip.vue
 import ClaudeSettingsSheet from '@/components/claude/ClaudeSettingsSheet.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCertificatesStore } from '@/stores/certificates'
-import { useClaudeStore } from '@/stores/claude'
+import { formatRemainingCountdown, useClaudeStore } from '@/stores/claude'
 import { useOpsStore } from '@/stores/ops'
 import { usePluginStore } from '@/stores/plugins'
 import { useThemeStore } from '@/stores/theme'
@@ -264,6 +265,17 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   }
 }
 
+function hydrateClaudePoliciesIfNeeded() {
+  if (claudeStore.policies.value.length === 0 && !claudeStore.loadingPolicies.value) {
+    void claudeStore.loadPolicies().catch(() => {})
+  }
+}
+
+const activeBreakGlassHosts = computed(() => claudeStore.activeBreakGlassHosts.value)
+const primaryBreakGlassReason = computed(
+  () => activeBreakGlassHosts.value.find((h) => h.reason?.trim())?.reason?.trim() ?? '',
+)
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleGlobalKeydown)
@@ -273,14 +285,18 @@ onMounted(() => {
   }
   if (!authStore.authEnabled.value || authStore.authenticated.value || isDemoMode) {
     void updateStore.checkUpdates(false)
+    hydrateClaudePoliciesIfNeeded()
   }
 })
 
 watch(
   () => authStore.authenticated.value,
   (authed) => {
-    if (authed && !updateStore.hasCheckedOnce.value) {
-      void updateStore.checkUpdates(false)
+    if (authed) {
+      if (!updateStore.hasCheckedOnce.value) {
+        void updateStore.checkUpdates(false)
+      }
+      hydrateClaudePoliciesIfNeeded()
     }
   },
 )
@@ -565,6 +581,69 @@ function handleLogout() {
           </Button>
         </div>
       </header>
+
+      <!-- Global Red Break-Glass Emergency-Stop Banner (Desktop & Mobile) -->
+      <div
+        v-if="activeBreakGlassHosts.length > 0"
+        role="alert"
+        aria-live="assertive"
+        class="sticky z-20 flex flex-wrap items-center justify-between gap-2 border-b border-red-700/50 bg-red-600 px-3 py-2 text-xs text-white shadow-sm dark:border-red-500/50 dark:bg-red-700 sm:px-4"
+        :style="{ top: 'var(--sc-topbar-h)' }"
+      >
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-white" aria-hidden="true" />
+          <ShieldAlert class="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span class="shrink-0 font-semibold">高危应急破窗生效中：</span>
+
+          <span
+            v-for="host in activeBreakGlassHosts.slice(0, 2)"
+            :key="host.hostId"
+            class="inline-flex max-w-full items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[11px] font-medium"
+          >
+            <span class="max-w-[140px] truncate">{{ host.hostName || host.hostId }}</span>
+            <span class="font-mono-num shrink-0 font-semibold">
+              {{ formatRemainingCountdown(host.remainingSec) }}
+            </span>
+          </span>
+          <span
+            v-if="activeBreakGlassHosts.length > 2"
+            class="font-mono-num shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[11px]"
+          >
+            +{{ activeBreakGlassHosts.length - 2 }} 台
+          </span>
+
+          <span
+            v-if="primaryBreakGlassReason"
+            class="min-w-0 max-w-[280px] truncate text-[11px] text-white/90 sm:max-w-sm"
+            :title="primaryBreakGlassReason"
+          >
+            · {{ primaryBreakGlassReason }}
+          </span>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-2">
+          <RouterLink
+            :to="{ path: '/plugins', query: { tab: 'settings', section: 'ai' } }"
+            class="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-white/35 bg-white/10 px-2.5 text-[11.5px] font-medium text-white transition-colors hover:bg-white/20"
+          >
+            权限中心
+          </RouterLink>
+          <button
+            type="button"
+            class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-white px-3 text-[11.5px] font-semibold text-red-700 shadow-xs transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-70"
+            :disabled="claudeStore.emergencyStopping.value"
+            @click="claudeStore.emergencyStopBreakGlass()"
+          >
+            <Loader2
+              v-if="claudeStore.emergencyStopping.value"
+              class="h-3.5 w-3.5 shrink-0 animate-spin"
+              aria-hidden="true"
+            />
+            <AlertTriangle v-else class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ claudeStore.emergencyStopping.value ? '急停中…' : '一键急停' }}</span>
+          </button>
+        </div>
+      </div>
 
       <!-- Page Workspace -->
       <main class="min-w-0 flex-1 bg-transparent px-3 py-3 sm:px-5 sm:py-4">

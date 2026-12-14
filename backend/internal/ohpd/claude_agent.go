@@ -227,6 +227,8 @@ func (s *Server) handleSendClaudeMessage(w http.ResponseWriter, r *http.Request)
 				sessionID:      sessionID,
 				assistantMsgID: assistantMsgID,
 				interactive:    true,
+				runCtx:         agentCtx,
+				cancel:         cancelAgent,
 				emitSSE:        emitSSE,
 				textOffsetFn: func() int {
 					textBufMu.Lock()

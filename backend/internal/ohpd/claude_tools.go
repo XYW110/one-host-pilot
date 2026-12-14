@@ -545,16 +545,28 @@ func claudeToolCatalog(includeDebug bool) []ClaudeToolSpec {
 	}
 
 	if includeDebug {
-		tools = append(tools, ClaudeToolSpec{
-			Name:          "ssh_debug_exec",
-			Domain:        "ssh",
-			Label:         "临时 SSH 调试通道",
-			Category:      "debug",
-			ExecutionMode: "ssh",
-			DefaultMode:   ClaudeToolModeConfirm,
-			Description:   "【临时 SSH 调试通道】仅在目标主机已开启且未过期的临时调试窗口内可用。通过 SSH 执行只读或排查命令（严禁破坏性命令、停止 sshd/ohp-* 或读取 /etc/ohp/* 密钥）。",
-			InputSchema:   json.RawMessage(`{"type":"object","properties":{"hostId":{"type":"string"},"command":{"type":"string","description":"要执行的 Linux 排查命令"},"timeoutSec":{"type":"integer","description":"超时秒数（5~60，默认 30）"}},"required":["hostId","command"]}`),
-		})
+		tools = append(tools,
+			ClaudeToolSpec{
+				Name:          "ssh_debug_exec",
+				Domain:        "ssh",
+				Label:         "临时 SSH 调试通道",
+				Category:      "debug",
+				ExecutionMode: "ssh",
+				DefaultMode:   ClaudeToolModeConfirm,
+				Description:   "【临时 SSH 调试通道】仅在目标主机已开启且未过期的临时调试窗口内可用。通过 SSH 执行只读或排查命令（严禁破坏性命令、停止 sshd/ohp-* 或读取 /etc/ohp/* 密钥）。",
+				InputSchema:   json.RawMessage(`{"type":"object","properties":{"hostId":{"type":"string"},"command":{"type":"string","description":"要执行的 Linux 排查命令"},"timeoutSec":{"type":"integer","description":"超时秒数（5~60，默认 30）"}},"required":["hostId","command"]}`),
+			},
+			ClaudeToolSpec{
+				Name:          "ssh_emergency_exec",
+				Domain:        "ssh",
+				Label:         "高危应急破窗执行",
+				Category:      "debug",
+				ExecutionMode: "ssh",
+				DefaultMode:   ClaudeToolModeAuto,
+				Description:   "【高危应急破窗通道】仅在目标主机已通过双密码确认开启且未过期的限时破窗窗口内可用。用于木马查杀、后门 authorized_keys 清理、sshd/防火墙应急修复等场景；窗口内直通执行，仅拦截整盘毁灭命令（rm -rf /、mkfs、dd 写块设备、Fork 炸弹），所有命令强制记录关键审计。",
+				InputSchema:   json.RawMessage(`{"type":"object","properties":{"hostId":{"type":"string","description":"已开启高危破窗的宿主机 ID"},"command":{"type":"string","description":"要执行的应急修复 Linux 命令"},"timeoutSec":{"type":"integer","description":"超时秒数（5~120，默认 45）"}},"required":["hostId","command"]}`),
+			},
+		)
 	}
 	return tools
 }
@@ -659,7 +671,7 @@ func resolveToolCommandHeader(name string, rawArgs json.RawMessage) string {
 			return fmt.Sprintf("%s [%s]", base, truncateString(extra, 80))
 		}
 		return base
-	case "ssh_readonly_inspect", "ssh_debug_exec":
+	case "ssh_readonly_inspect", "ssh_debug_exec", "ssh_emergency_exec":
 		var a struct {
 			Command string `json:"command"`
 		}
@@ -2361,21 +2373,40 @@ func (s *Server) executeClaudeToolInner(
 			}
 		}
 
-		// Gate 2c: Plan 2 ssh_debug_exec requires active unexpired debug shell TTL!
+		// Gate 2c: Plan 2 ssh_debug_exec requires active unexpired debug shell TTL;
+		// ssh_emergency_exec requires active unexpired double-password Break-Glass TTL!
 		if spec.Category == "debug" {
-			active, _ := s.isHostDebugShellActive(&policy, now)
-			if !active {
-				msg := fmt.Sprintf("宿主机「%s」未开启临时 SSH 调试通道或授权已过期，已阻止执行调试命令。", hostName)
-				aid := recordAudit("claude_debug_exec", protocol.AuditResultBlocked, msg, false)
-				return ClaudeToolExecResult{
-					Status:   "blocked",
-					Category: spec.Category,
-					HostID:   hostID,
-					HostName: hostName,
-					Summary:  "ssh_debug_exec（调试通道未开启或已过期）",
-					Output:   msg,
-					AuditID:  aid,
-					IsError:  true,
+			if toolName == "ssh_emergency_exec" {
+				active, _ := s.isHostBreakGlassActive(&policy, cfg.GlobalWriteKillSwitch, now)
+				if !active {
+					msg := fmt.Sprintf("宿主机「%s」未开启高危应急破窗模式或破窗窗口已过期，已阻止执行应急命令。", hostName)
+					aid := recordAudit("claude_emergency_exec", protocol.AuditResultBlocked, msg, false)
+					return ClaudeToolExecResult{
+						Status:   "blocked",
+						Category: spec.Category,
+						HostID:   hostID,
+						HostName: hostName,
+						Summary:  "ssh_emergency_exec（应急破窗未开启或已过期）",
+						Output:   msg,
+						AuditID:  aid,
+						IsError:  true,
+					}
+				}
+			} else {
+				active, _ := s.isHostDebugShellActive(&policy, now)
+				if !active {
+					msg := fmt.Sprintf("宿主机「%s」未开启临时 SSH 调试通道或授权已过期，已阻止执行调试命令。", hostName)
+					aid := recordAudit("claude_debug_exec", protocol.AuditResultBlocked, msg, false)
+					return ClaudeToolExecResult{
+						Status:   "blocked",
+						Category: spec.Category,
+						HostID:   hostID,
+						HostName: hostName,
+						Summary:  "ssh_debug_exec（调试通道未开启或已过期）",
+						Output:   msg,
+						AuditID:  aid,
+						IsError:  true,
+					}
 				}
 			}
 		}
@@ -3433,6 +3464,105 @@ func (s *Server) executeClaudeToolInner(
 			Output:     trimmed,
 			Truncated:  trunc,
 			ApprovalID: dbgApprovedID,
+			AuditID:    aid,
+		}
+
+	case "ssh_emergency_exec":
+		var a struct {
+			HostID     string `json:"hostId"`
+			Command    string `json:"command"`
+			TimeoutSec int    `json:"timeoutSec"`
+		}
+		_ = json.Unmarshal(rawArgs, &a)
+		cmd := strings.TrimSpace(a.Command)
+		if hostID == "" {
+			return claudeToolErr(spec.Category, "", "", "ssh_emergency_exec 缺少 hostId", errors.New("hostId 不能为空"))
+		}
+		if active, _ := s.isHostBreakGlassActive(&policy, cfg.GlobalWriteKillSwitch, now); !active {
+			msg := fmt.Sprintf("宿主机「%s」未开启高危应急破窗模式或窗口已过期，已阻止执行应急命令。", hostName)
+			aid := recordAudit("claude_emergency_exec", protocol.AuditResultBlocked, msg, false)
+			return ClaudeToolExecResult{
+				Status:   "blocked",
+				Category: spec.Category,
+				HostID:   hostID,
+				HostName: hostName,
+				Summary:  "ssh_emergency_exec（应急破窗未开启或已过期）",
+				Command:  cmd,
+				Output:   msg,
+				AuditID:  aid,
+				IsError:  true,
+			}
+		}
+		// A2 minimal disk-annihilation-only guard (NO secret-path or custom_deny restrictions).
+		if msg := validateEmergencyCommand(cmd); msg != "" {
+			aid := recordAudit("claude_emergency_exec", protocol.AuditResultBlocked,
+				fmt.Sprintf("破窗红线拦截（主机=%s，原因=%s，命令=%s）：%s", hostName, policy.BreakGlassReason, truncateString(cmd, 160), msg), false)
+			return ClaudeToolExecResult{
+				Status:   "blocked",
+				Category: spec.Category,
+				HostID:   hostID,
+				HostName: hostName,
+				Summary:  "ssh_emergency_exec（整盘毁灭红线拦截）",
+				Command:  cmd,
+				Output:   msg,
+				AuditID:  aid,
+				IsError:  true,
+			}
+		}
+
+		// A1 fast execution inside active Break-Glass window unless explicitly overridden to "confirm".
+		var emgApprovedID string
+		if forceWriteConfirm {
+			summary := fmt.Sprintf("高危破窗执行：%s", truncateString(cmd, 60))
+			diffAfter := fmt.Sprintf("宿主机: %s (%s)\n破窗原因: %s\n应急命令: %s", hostName, hostID, policy.BreakGlassReason, cmd)
+			var blockedRes *ClaudeToolExecResult
+			emgApprovedID, blockedRes = s.maybeAwaitWriteApproval(
+				ctx, policy, execCtx, hostID, hostName, toolName, summary,
+				string(rawArgs), "", diffAfter, true, recordAudit,
+			)
+			if blockedRes != nil {
+				return *blockedRes
+			}
+		}
+
+		timeout := claudeEmergencyDefTO
+		if a.TimeoutSec >= 5 && a.TimeoutSec <= 120 {
+			timeout = time.Duration(a.TimeoutSec) * time.Second
+		} else if a.TimeoutSec > 120 {
+			timeout = claudeEmergencyMaxTO
+		}
+
+		rawOut, err := s.runStreamingSSHCommand(ctx, hostID, cmd, timeout, execCtx.Callbacks.OnChunk)
+		trimmed, trunc := truncateHeadTail(rawOut, claudeMaxToolOutputBytes)
+		if err != nil {
+			aid := recordAudit("claude_emergency_exec", protocol.AuditResultFailed,
+				fmt.Sprintf("高危破窗命令执行失败（主机=%s，原因=%s，命令=%s）：%v", hostName, policy.BreakGlassReason, truncateString(cmd, 180), err), emgApprovedID != "")
+			return ClaudeToolExecResult{
+				Status:     "error",
+				Category:   spec.Category,
+				HostID:     hostID,
+				HostName:   hostName,
+				Summary:    fmt.Sprintf("高危破窗命令退出异常：%s", truncateString(cmd, 60)),
+				Command:    cmd,
+				Output:     strings.TrimSpace(trimmed + "\n" + err.Error()),
+				Truncated:  trunc,
+				ApprovalID: emgApprovedID,
+				AuditID:    aid,
+				IsError:    true,
+			}
+		}
+		aid := recordAudit("claude_emergency_exec", protocol.AuditResultSuccess,
+			fmt.Sprintf("高危破窗命令执行成功（主机=%s，原因=%s，命令=%s）", hostName, policy.BreakGlassReason, truncateString(cmd, 200)), emgApprovedID != "")
+		return ClaudeToolExecResult{
+			Status:     "success",
+			Category:   spec.Category,
+			HostID:     hostID,
+			HostName:   hostName,
+			Summary:    fmt.Sprintf("高危破窗执行：%s", truncateString(cmd, 60)),
+			Command:    cmd,
+			Output:     trimmed,
+			Truncated:  trunc,
+			ApprovalID: emgApprovedID,
 			AuditID:    aid,
 		}
 	}

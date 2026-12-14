@@ -14,7 +14,7 @@
 
 - **监控与终端**：首页可切换趋势卡片与紧凑列表。使用 `⌘ K` / `Ctrl K` 跨主机定位容器、服务、域名与证书，或点击异常跳到具体对象。手机支持底部导航，Web SSH 提供方向键和常用组合键。
 - **日常运维与多面板桥接**：支持 Docker Compose 按栈分组管理与 Diff 校验回滚、systemd 服务管理、统一 **站点（本机 Nginx + 1Panel OpenResty）** 管理、UFW 防火墙、SSH 公钥，以及可选的 **宝塔** / **1Panel** 桥接。
-- **域名资产、自动证书与 AI 排障**：统一管理多账号 Cloudflare / 阿里云 / 腾讯云 / DNSPod 共享 DNS 账号、多 CA ACME DNS-01 自动证书签发续期与多目标下发；内置原生 **多模型 AI 运维助手**（Anthropic、OpenAI、DeepSeek、Gemini、Qwen、中转站与 Ollama）及 **35 项内置与官方 API 工具（6 大能力域）**。
+- **域名资产、自动证书与 AI 排障**：统一管理多账号 Cloudflare / 阿里云 / 腾讯云 / DNSPod 共享 DNS 账号、多 CA ACME DNS-01 自动证书签发续期与多目标下发；内置原生 **多模型 AI 运维助手**（Anthropic、OpenAI、DeepSeek、Gemini、Qwen、中转站与 Ollama）及 **36 项内置与官方 API 工具（6 大能力域，含 1 项默认隐藏的高危破窗工具 `ssh_emergency_exec`）**。
 
 ### 1 分钟真实排障闭环
 
@@ -88,7 +88,8 @@ OH Pilot 默认以 **4 个独立容器**运行在专属 Docker 网桥 `ohp-net` 
 - **CLI 与外部 MCP 鉴权**：管理 API 与 `/api/v1/mcp` 支持 `X-OHP-Admin-Key` 或 `Authorization: Bearer` 认证，并与 `:19114` 纯探针端口物理隔离。
 - **AES-256-GCM 静态加密**：DNS、AI、宝塔与 1Panel 凭据均由 `OHP_SECRET_KEY` 经 **AES-256-GCM** 加密存入 PostgreSQL；各机探针令牌仅存 `SHA-256` 摘要，支持单机随时轮换或吊销。
 - **探针零写权与只读 Docker 代理**：被管机 `ohp-probe` 以非 root 用户运行、不监听任何端口且不接收下行指令；Docker 容器元数据经只读代理 `ohp-docker-ro-proxy` 采集，避免把 `docker.sock` 写权限暴露给采集进程或主控容器。
-- **全量审计、AI 权限控制与 L0 红线**：所有远程变更与 AI 写操作均写入只追加审计日志，35 项 AI 工具受四档主机权限、3 态能力矩阵与不可绕过的 L0 底层红线约束（详见 [配置 AI 运维助手](./claude-ai.md)）。DNS、宝塔与 1Panel 工具均由 `ohp-api` 服务端持钥代理调用，私钥与密钥绝不进入模型上下文（详见 [接入宝塔 / 1Panel 面板](./panel-bridges.md)）。
+- **全量审计、AI 权限控制与 L0 红线**：所有远程变更与 AI 写操作均写入只追加审计日志，36 项登记 AI 工具受四档主机权限、3 态能力矩阵与常规 L0 底层红线约束（详见 [配置 AI 运维助手](./claude-ai.md)）。DNS、宝塔与 1Panel 工具均由 `ohp-api` 服务端持钥代理调用，私钥与密钥绝不进入模型上下文（详见 [接入宝塔 / 1Panel 面板](./panel-bridges.md)）。
+- **高危应急破窗与一键急停**：针对木马查杀、后门公钥清理与 `sshd`/防火墙抢修等极端场景，支持经 **双重管理密码验证** 为单机开启 **5 / 15 / 30 分钟** 限时破窗（未开启鉴权或全局急停开启时禁止开启），仅在活跃窗口内临时暴露专属工具 `ssh_emergency_exec`（仍硬拦截 `rm -rf /`、`mkfs`、`dd of=/dev/` 与 fork 炸弹，每条命令强制记入 `claude_emergency_exec` 审计）。破窗期间顶部常驻红色倒计时横幅，点击 **「一键急停」** 可免密瞬间清空全站破窗、终止在途 AI 与 SSH 命令、拒绝待审批并拉起全局写急停。
 
 ---
 

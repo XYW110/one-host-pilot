@@ -2668,6 +2668,10 @@ func (m *MemStore) ListClaudeHostPolicies(_ context.Context) (map[string]ClaudeH
 			t := *v.DebugShellExpiresAt
 			cp.DebugShellExpiresAt = &t
 		}
+		if v.BreakGlassExpiresAt != nil {
+			t := *v.BreakGlassExpiresAt
+			cp.BreakGlassExpiresAt = &t
+		}
 		out[k] = cp
 	}
 	return out, nil
@@ -2685,6 +2689,10 @@ func (m *MemStore) GetClaudeHostPolicy(_ context.Context, hostID string) (*Claud
 		t := *p.DebugShellExpiresAt
 		cp.DebugShellExpiresAt = &t
 	}
+	if p.BreakGlassExpiresAt != nil {
+		t := *p.BreakGlassExpiresAt
+		cp.BreakGlassExpiresAt = &t
+	}
 	return &cp, nil
 }
 
@@ -2697,9 +2705,30 @@ func (m *MemStore) UpsertClaudeHostPolicy(_ context.Context, rec ClaudeHostPolic
 		t := rec.DebugShellExpiresAt.UTC()
 		cp.DebugShellExpiresAt = &t
 	}
+	if rec.BreakGlassExpiresAt != nil {
+		t := rec.BreakGlassExpiresAt.UTC()
+		cp.BreakGlassExpiresAt = &t
+	}
 	m.claudePolicies[rec.HostID] = &cp
 	out := cp
 	return &out, nil
+}
+
+func (m *MemStore) ClearAllClaudeBreakGlass(_ context.Context, now time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	cleared := 0
+	for _, p := range m.claudePolicies {
+		if p.BreakGlassEnabled || p.BreakGlassExpiresAt != nil || p.BreakGlassReason != "" {
+			p.BreakGlassEnabled = false
+			p.BreakGlassExpiresAt = nil
+			p.BreakGlassReason = ""
+			p.UpdatedAt = ts
+			cleared++
+		}
+	}
+	return cleared, nil
 }
 
 func (m *MemStore) ListClaudeSessions(_ context.Context, filter ClaudeSessionFilter) ([]protocol.ClaudeSessionSummaryDTO, error) {

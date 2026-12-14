@@ -162,6 +162,17 @@ interface ApprovalWaiter {
 const activeApprovalWaiters = new Map<string, ApprovalWaiter>()
 const activeRunCancelers = new Map<string, () => void>()
 
+interface DemoBreakGlassChallenge {
+  token: string
+  hostId: string
+  hostName: string
+  durationMinutes: number
+  reason: string
+  expiresAtMs: number
+  expiresAt: string
+}
+const demoBreakGlassChallenges = new Map<string, DemoBreakGlassChallenge>()
+
 let seqCounter = 1
 
 function nextId(prefix: string): string {
@@ -562,6 +573,15 @@ const DEMO_CLAUDE_TOOL_DOMAINS: ReadonlyArray<{
         executionMode: 'ssh',
         defaultMode: 'confirm',
         allowedModes: ['confirm', 'deny'],
+      },
+      {
+        name: 'ssh_emergency_exec',
+        label: '高危应急破窗执行',
+        description: '仅在主机激活限时高危应急破窗时可见，免逐条审批执行应急排障命令（保留整盘毁灭拦截）',
+        category: 'debug',
+        executionMode: 'ssh',
+        defaultMode: 'auto',
+        allowedModes: ['auto', 'confirm', 'deny'],
       },
     ],
   },
@@ -3328,6 +3348,11 @@ function createInitialDemoState(): DemoState {
       debugShellEnabled: true,
       debugShellActive: true,
       debugShellRemainingSec: 0,
+      breakGlassEnabled: false,
+      breakGlassActive: false,
+      breakGlassExpiresAt: null,
+      breakGlassRemainingSec: 0,
+      breakGlassReason: '',
       hostNote: '香港边缘网关：允许自动修复与 SSH 调试命令。',
       updatedAt: tsRecent,
     },
@@ -3339,6 +3364,11 @@ function createInitialDemoState(): DemoState {
       debugShellEnabled: false,
       debugShellActive: false,
       debugShellRemainingSec: 0,
+      breakGlassEnabled: false,
+      breakGlassActive: false,
+      breakGlassExpiresAt: null,
+      breakGlassRemainingSec: 0,
+      breakGlassReason: '',
       hostNote: '新加坡应用节点：写操作（如重启 billing-worker）须经 Diff 写前审批。',
       updatedAt: tsRecent,
     },
@@ -3350,6 +3380,11 @@ function createInitialDemoState(): DemoState {
       debugShellEnabled: false,
       debugShellActive: false,
       debugShellRemainingSec: 0,
+      breakGlassEnabled: false,
+      breakGlassActive: false,
+      breakGlassExpiresAt: null,
+      breakGlassRemainingSec: 0,
+      breakGlassReason: '',
       hostNote: '东京主库节点：仅只读权限，当前探针断联已自动冻结写操作。',
       updatedAt: tsOld,
     },
@@ -3647,6 +3682,7 @@ export function resetDemoState(): void {
     waiter.resolve('cancelled')
   }
   activeApprovalWaiters.clear()
+  demoBreakGlassChallenges.clear()
   if (demoUpgradeTimer) {
     clearTimeout(demoUpgradeTimer)
     demoUpgradeTimer = null
@@ -4320,6 +4356,11 @@ export async function handleDemoApiRequest<T>(
       debugShellEnabled: false,
       debugShellActive: false,
       debugShellRemainingSec: 0,
+      breakGlassEnabled: false,
+      breakGlassActive: false,
+      breakGlassExpiresAt: null,
+      breakGlassRemainingSec: 0,
+      breakGlassReason: '',
       hostNote: '',
       updatedAt: nowIso(),
     }
@@ -8194,6 +8235,11 @@ export async function handleDemoApiRequest<T>(
         policy.debugShellActive = false
         policy.debugShellExpiresAt = undefined
         policy.debugShellRemainingSec = 0
+        policy.breakGlassEnabled = false
+        policy.breakGlassActive = false
+        policy.breakGlassExpiresAt = null
+        policy.breakGlassRemainingSec = 0
+        policy.breakGlassReason = ''
       }
       policy.updatedAt = nowIso()
       recordAudit({
@@ -8228,6 +8274,194 @@ export async function handleDemoApiRequest<T>(
     }
     policy.updatedAt = nowIso()
     return makeResponse(200, policy, rawUrl, accept)
+  }
+
+  // High-Risk Break-Glass Emergency Mode & 1-Click Emergency Stop (Demo Mock)
+  const bgChallengeMatch = pathname.match(/^\/api\/v1\/claude\/hosts\/([^/]+)\/break-glass\/challenge$/)
+  if (bgChallengeMatch && method === 'POST') {
+    const hostId = decodeURIComponent(bgChallengeMatch[1]!)
+    const policy = state.claudePolicies[hostId]
+    if (!policy) return makeResponse(404, { error: '主机策略不存在' }, rawUrl, accept)
+    if (state.claudeConfig.globalWriteKillSwitch) {
+      return makeResponse(
+        409,
+        { error: '全局 AI 写急停开关已开启，请先关闭全局急停后再开启破窗模式。' },
+        rawUrl,
+        accept,
+      )
+    }
+    if (policy.permissionTier === 'disabled') {
+      return makeResponse(400, { error: '该主机当前为禁止接入状态，无法开启高危应急破窗。' }, rawUrl, accept)
+    }
+    const password = typeof body.password === 'string' ? body.password.trim() : ''
+    if (!password) {
+      return makeResponse(401, { error: '管理密码校验失败（演示模式可输入 demo 或任意非空密码）。' }, rawUrl, accept)
+    }
+    const durationMinutes = Number(body.durationMinutes)
+    if (!Number.isFinite(durationMinutes) || durationMinutes < 5 || durationMinutes > 30) {
+      return makeResponse(400, { error: '授权时长必须在 5 至 30 分钟之间。' }, rawUrl, accept)
+    }
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+    if (reason.length < 2 || reason.length > 200) {
+      return makeResponse(400, { error: '请填写 2–200 字的应急原因。' }, rawUrl, accept)
+    }
+    const token = nextId('bg-chal')
+    const expiresAtMs = Date.now() + 60_000
+    const expiresAt = new Date(expiresAtMs).toISOString()
+    demoBreakGlassChallenges.set(token, {
+      token,
+      hostId,
+      hostName: policy.hostName,
+      durationMinutes,
+      reason,
+      expiresAtMs,
+      expiresAt,
+    })
+    return makeResponse(
+      200,
+      {
+        challengeToken: token,
+        expiresAt,
+        hostId,
+        hostName: policy.hostName,
+        durationMinutes,
+        reason,
+      },
+      rawUrl,
+      accept,
+    )
+  }
+
+  const bgEnableMatch = pathname.match(/^\/api\/v1\/claude\/hosts\/([^/]+)\/break-glass\/enable$/)
+  if (bgEnableMatch && method === 'POST') {
+    const hostId = decodeURIComponent(bgEnableMatch[1]!)
+    const policy = state.claudePolicies[hostId]
+    if (!policy) return makeResponse(404, { error: '主机策略不存在' }, rawUrl, accept)
+    if (state.claudeConfig.globalWriteKillSwitch) {
+      return makeResponse(
+        409,
+        { error: '全局 AI 写急停开关已开启，请先关闭全局急停后再开启破窗模式。' },
+        rawUrl,
+        accept,
+      )
+    }
+    if (body.confirmRisk !== true) {
+      return makeResponse(400, { error: '必须勾选确认高危风险声明。' }, rawUrl, accept)
+    }
+    const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : ''
+    const chal = demoBreakGlassChallenges.get(challengeToken)
+    if (!chal || chal.hostId !== hostId || Date.now() > chal.expiresAtMs) {
+      demoBreakGlassChallenges.delete(challengeToken)
+      return makeResponse(400, { error: '验证令牌无效或已过期，请返回步骤 1 重新验证。' }, rawUrl, accept)
+    }
+    const password = typeof body.password === 'string' ? body.password.trim() : ''
+    if (!password) {
+      return makeResponse(401, { error: '第 2 次管理密码校验失败。' }, rawUrl, accept)
+    }
+    demoBreakGlassChallenges.delete(challengeToken)
+
+    const ttlSec = chal.durationMinutes * 60
+    policy.breakGlassEnabled = true
+    policy.breakGlassActive = true
+    policy.breakGlassExpiresAt = nowIso(ttlSec)
+    policy.breakGlassRemainingSec = ttlSec
+    policy.breakGlassReason = chal.reason
+    policy.updatedAt = nowIso()
+
+    recordAudit({
+      actor: DEMO_ACTOR,
+      hostId,
+      targetType: 'claude',
+      targetLabel: policy.hostName,
+      action: 'claude_break_glass_enable',
+      result: 'success',
+      detail: `演示模式已开启主机 ${policy.hostName} 高危应急破窗（${chal.durationMinutes} 分钟，原因：${chal.reason}）。`,
+      viaConfirmation: true,
+    })
+    return makeResponse(200, policy, rawUrl, accept)
+  }
+
+  const bgDisableMatch = pathname.match(/^\/api\/v1\/claude\/hosts\/([^/]+)\/break-glass\/disable$/)
+  if (bgDisableMatch && method === 'POST') {
+    const hostId = decodeURIComponent(bgDisableMatch[1]!)
+    const policy = state.claudePolicies[hostId]
+    if (!policy) return makeResponse(404, { error: '主机策略不存在' }, rawUrl, accept)
+    policy.breakGlassEnabled = false
+    policy.breakGlassActive = false
+    policy.breakGlassExpiresAt = null
+    policy.breakGlassRemainingSec = 0
+    policy.breakGlassReason = ''
+    policy.updatedAt = nowIso()
+    recordAudit({
+      actor: DEMO_ACTOR,
+      hostId,
+      targetType: 'claude',
+      targetLabel: policy.hostName,
+      action: 'claude_break_glass_disable',
+      result: 'success',
+      detail: `演示模式已关闭主机 ${policy.hostName} 高危应急破窗模式。`,
+      viaConfirmation: false,
+    })
+    return makeResponse(200, policy, rawUrl, accept)
+  }
+
+  if (pathname === '/api/v1/claude/break-glass/emergency-stop' && method === 'POST') {
+    let clearedHosts = 0
+    for (const p of Object.values(state.claudePolicies)) {
+      if (p.breakGlassEnabled || p.breakGlassActive) {
+        clearedHosts += 1
+      }
+      p.breakGlassEnabled = false
+      p.breakGlassActive = false
+      p.breakGlassExpiresAt = null
+      p.breakGlassRemainingSec = 0
+      p.breakGlassReason = ''
+      p.updatedAt = nowIso()
+    }
+    state.claudeConfig.globalWriteKillSwitch = true
+    state.claudeConfig.updatedAt = nowIso()
+    demoBreakGlassChallenges.clear()
+
+    let cancelledRuns = 0
+    for (const cancelFn of activeRunCancelers.values()) {
+      cancelledRuns += 1
+      cancelFn()
+    }
+    activeRunCancelers.clear()
+
+    let rejectedApprovals = 0
+    for (const waiter of activeApprovalWaiters.values()) {
+      rejectedApprovals += 1
+      waiter.approval.status = 'rejected'
+      waiter.approval.decidedAt = nowIso()
+      waiter.resolve('cancelled')
+    }
+    activeApprovalWaiters.clear()
+  demoBreakGlassChallenges.clear()
+
+    recordAudit({
+      actor: DEMO_ACTOR,
+      targetType: 'claude',
+      targetLabel: '全局 AI 急停',
+      action: 'claude_break_glass_emergency_stop',
+      result: 'success',
+      detail: `演示模式已执行一键急停：关闭 ${clearedHosts} 台破窗主机，中断 ${cancelledRuns} 个运行中任务，拒绝 ${rejectedApprovals} 条待审批，并开启全局写权限急停。`,
+      viaConfirmation: false,
+    })
+
+    return makeResponse(
+      200,
+      {
+        ok: true,
+        clearedHosts,
+        cancelledRuns,
+        rejectedApprovals,
+        globalWriteKillSwitch: true,
+        message: '已执行 AI 一键急停：所有应急破窗已关闭，全局写权限急停已开启。',
+      },
+      rawUrl,
+      accept,
+    )
   }
 
   if (pathname === '/api/v1/claude/sessions') {

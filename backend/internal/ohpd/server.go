@@ -59,6 +59,8 @@ type Server struct {
 	claudeSessionCancels  map[string]claudeActiveRun
 	claudeRunMu           sync.Mutex
 	claudeRunBindings     map[string]*claudeRunBinding
+	breakGlassMu          sync.Mutex
+	breakGlassChallenges  map[string]breakGlassChallenge
 	claudeRunnerHealthMu  sync.Mutex
 	claudeRunnerHealthURL string
 	claudeRunnerHealthAt  time.Time
@@ -168,6 +170,7 @@ func NewServer(cfg Config, store Store) *Server {
 		claudeApprovalWaiters: make(map[string]chan string),
 		claudeSessionCancels:  make(map[string]claudeActiveRun),
 		claudeRunBindings:     make(map[string]*claudeRunBinding),
+		breakGlassChallenges:  make(map[string]breakGlassChallenge),
 		terminalSessions:      make(map[string]int),
 		now:                   time.Now,
 		logger:             log.Default(),
@@ -257,6 +260,10 @@ func NewServer(cfg Config, store Store) *Server {
 	mux.HandleFunc("GET /api/v1/claude/hosts/{id}/policy", s.handleGetClaudeHostPolicy)
 	mux.HandleFunc("PUT /api/v1/claude/hosts/{id}/policy", s.handlePutClaudeHostPolicy)
 	mux.HandleFunc("POST /api/v1/claude/hosts/{id}/debug-shell", s.handleToggleClaudeDebugShell)
+	mux.HandleFunc("POST /api/v1/claude/hosts/{id}/break-glass/challenge", s.handleBreakGlassChallenge)
+	mux.HandleFunc("POST /api/v1/claude/hosts/{id}/break-glass/enable", s.handleBreakGlassEnable)
+	mux.HandleFunc("POST /api/v1/claude/hosts/{id}/break-glass/disable", s.handleBreakGlassDisable)
+	mux.HandleFunc("POST /api/v1/claude/break-glass/emergency-stop", s.handleBreakGlassEmergencyStop)
 	mux.HandleFunc("GET /api/v1/claude/permissions", s.handleGetClaudePermissions)
 	mux.HandleFunc("PUT /api/v1/claude/permissions/tools", s.handlePutClaudeToolPolicies)
 	mux.HandleFunc("POST /api/v1/claude/permissions/tools/reset", s.handleResetClaudeToolPolicies)

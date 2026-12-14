@@ -3579,7 +3579,9 @@ func (s *PGStore) UpsertClaudeConfig(ctx context.Context, rec ClaudeConfigRecord
 
 func (s *PGStore) ListClaudeHostPolicies(ctx context.Context) (map[string]ClaudeHostPolicyRecord, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT host_id, permission_tier, debug_shell_enabled, debug_shell_expires_at, host_note, updated_at
+		SELECT host_id, permission_tier, debug_shell_enabled, debug_shell_expires_at,
+		       break_glass_enabled, break_glass_expires_at, break_glass_reason,
+		       host_note, updated_at
 		FROM claude_host_policies
 	`)
 	if err != nil {
@@ -3591,8 +3593,9 @@ func (s *PGStore) ListClaudeHostPolicies(ctx context.Context) (map[string]Claude
 	for rows.Next() {
 		var rec ClaudeHostPolicyRecord
 		if err := rows.Scan(
-			&rec.HostID, &rec.PermissionTier, &rec.DebugShellEnabled,
-			&rec.DebugShellExpiresAt, &rec.HostNote, &rec.UpdatedAt,
+			&rec.HostID, &rec.PermissionTier, &rec.DebugShellEnabled, &rec.DebugShellExpiresAt,
+			&rec.BreakGlassEnabled, &rec.BreakGlassExpiresAt, &rec.BreakGlassReason,
+			&rec.HostNote, &rec.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan claude host policy: %w", err)
 		}
@@ -3604,12 +3607,15 @@ func (s *PGStore) ListClaudeHostPolicies(ctx context.Context) (map[string]Claude
 func (s *PGStore) GetClaudeHostPolicy(ctx context.Context, hostID string) (*ClaudeHostPolicyRecord, error) {
 	var rec ClaudeHostPolicyRecord
 	err := s.pool.QueryRow(ctx, `
-		SELECT host_id, permission_tier, debug_shell_enabled, debug_shell_expires_at, host_note, updated_at
+		SELECT host_id, permission_tier, debug_shell_enabled, debug_shell_expires_at,
+		       break_glass_enabled, break_glass_expires_at, break_glass_reason,
+		       host_note, updated_at
 		FROM claude_host_policies
 		WHERE host_id = $1
 	`, hostID).Scan(
-		&rec.HostID, &rec.PermissionTier, &rec.DebugShellEnabled,
-		&rec.DebugShellExpiresAt, &rec.HostNote, &rec.UpdatedAt,
+		&rec.HostID, &rec.PermissionTier, &rec.DebugShellEnabled, &rec.DebugShellExpiresAt,
+		&rec.BreakGlassEnabled, &rec.BreakGlassExpiresAt, &rec.BreakGlassReason,
+		&rec.HostNote, &rec.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3627,21 +3633,50 @@ func (s *PGStore) UpsertClaudeHostPolicy(ctx context.Context, rec ClaudeHostPoli
 		t := rec.DebugShellExpiresAt.UTC()
 		exp = t
 	}
+	var bgExp any
+	if rec.BreakGlassExpiresAt != nil {
+		t := rec.BreakGlassExpiresAt.UTC()
+		bgExp = t
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO claude_host_policies (
-			host_id, permission_tier, debug_shell_enabled, debug_shell_expires_at, host_note, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6)
+			host_id, permission_tier, debug_shell_enabled, debug_shell_expires_at,
+			break_glass_enabled, break_glass_expires_at, break_glass_reason,
+			host_note, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (host_id) DO UPDATE SET
 			permission_tier = EXCLUDED.permission_tier,
 			debug_shell_enabled = EXCLUDED.debug_shell_enabled,
 			debug_shell_expires_at = EXCLUDED.debug_shell_expires_at,
+			break_glass_enabled = EXCLUDED.break_glass_enabled,
+			break_glass_expires_at = EXCLUDED.break_glass_expires_at,
+			break_glass_reason = EXCLUDED.break_glass_reason,
 			host_note = EXCLUDED.host_note,
 			updated_at = EXCLUDED.updated_at
-	`, rec.HostID, rec.PermissionTier, rec.DebugShellEnabled, exp, rec.HostNote, ts)
+	`, rec.HostID, rec.PermissionTier, rec.DebugShellEnabled, exp,
+		rec.BreakGlassEnabled, bgExp, rec.BreakGlassReason, rec.HostNote, ts)
 	if err != nil {
 		return nil, fmt.Errorf("upsert claude host policy %s: %w", rec.HostID, err)
 	}
 	return s.GetClaudeHostPolicy(ctx, rec.HostID)
+}
+
+func (s *PGStore) ClearAllClaudeBreakGlass(ctx context.Context, now time.Time) (int, error) {
+	ts := now.UTC()
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE claude_host_policies
+		SET break_glass_enabled = FALSE,
+		    break_glass_expires_at = NULL,
+		    break_glass_reason = '',
+		    updated_at = $1
+		WHERE break_glass_enabled = TRUE
+		   OR break_glass_expires_at IS NOT NULL
+		   OR break_glass_reason <> ''
+	`, ts)
+	if err != nil {
+		return 0, fmt.Errorf("clear all claude break-glass: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 func (s *PGStore) ListClaudeSessions(ctx context.Context, filter ClaudeSessionFilter) ([]protocol.ClaudeSessionSummaryDTO, error) {

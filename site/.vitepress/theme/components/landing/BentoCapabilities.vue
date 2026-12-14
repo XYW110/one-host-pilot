@@ -249,7 +249,7 @@ onUnmounted(() => {
           </div>
           <h3>支持你常用的模型，AI 排障过程看得见、控得住</h3>
           <p>
-            可接入 <strong>Claude、DeepSeek、OpenAI、Gemini、通义千问或本地 Ollama</strong>。选中 Docker 或 systemd 日志，预览脱敏片段后再发送给 AI。35 项运维工具可按主机与策略管控。
+            可接入 <strong>Claude、DeepSeek、OpenAI、Gemini、通义千问或本地 Ollama</strong>。选中 Docker 或 systemd 日志，预览脱敏片段后再发送给 AI。除 35 项常规工具外，还可为单台主机限时开启应急破窗，随时一键急停。
           </p>
 
           <!-- 2-Row Opposite-Direction Infinite CSS Marquee -->
@@ -315,7 +315,7 @@ onUnmounted(() => {
             <div class="lp-widget-foot">
               <span>{{ currentThinking.desc }}</span>
               <div class="lp-sec-pills">
-                <span>35 项运维工具</span>
+                <span>36 项运维工具</span>
                 <span>悬浮终端直播</span>
                 <span>按机 4 档权限</span>
               </div>

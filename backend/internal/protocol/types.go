@@ -1555,16 +1555,51 @@ type ClaudeListModelsResponse struct {
 }
 
 type ClaudeHostPolicyDTO struct {
-	HostID                 string `json:"hostId"`
-	HostName               string `json:"hostName"`
-	HostStatus             string `json:"hostStatus"`
-	PermissionTier         string `json:"permissionTier"` // "disabled" | "read_only" | "confirm_write" | "auto_fix"
-	DebugShellEnabled      bool   `json:"debugShellEnabled"`
-	DebugShellActive       bool   `json:"debugShellActive"`
-	DebugShellExpiresAt    string `json:"debugShellExpiresAt,omitempty"`
-	DebugShellRemainingSec int    `json:"debugShellRemainingSec"`
-	HostNote               string `json:"hostNote"`
-	UpdatedAt              string `json:"updatedAt,omitempty"`
+	HostID                 string  `json:"hostId"`
+	HostName               string  `json:"hostName"`
+	HostStatus             string  `json:"hostStatus"`
+	PermissionTier         string  `json:"permissionTier"` // "disabled" | "read_only" | "confirm_write" | "full_access"
+	DebugShellEnabled      bool    `json:"debugShellEnabled"`
+	DebugShellActive       bool    `json:"debugShellActive"`
+	DebugShellExpiresAt    string  `json:"debugShellExpiresAt,omitempty"`
+	DebugShellRemainingSec int     `json:"debugShellRemainingSec"`
+	BreakGlassEnabled      bool    `json:"breakGlassEnabled"`
+	BreakGlassActive       bool    `json:"breakGlassActive"`
+	BreakGlassExpiresAt    *string `json:"breakGlassExpiresAt,omitempty"`
+	BreakGlassRemainingSec int     `json:"breakGlassRemainingSec"`
+	BreakGlassReason       string  `json:"breakGlassReason,omitempty"`
+	HostNote               string  `json:"hostNote"`
+	UpdatedAt              string  `json:"updatedAt,omitempty"`
+}
+
+type BreakGlassChallengeRequest struct {
+	Password        string `json:"password"`
+	DurationMinutes int    `json:"durationMinutes"`
+	Reason          string `json:"reason"`
+}
+
+type BreakGlassChallengeResponse struct {
+	ChallengeToken  string `json:"challengeToken"`
+	ExpiresAt       string `json:"expiresAt"`
+	HostID          string `json:"hostId"`
+	HostName        string `json:"hostName"`
+	DurationMinutes int    `json:"durationMinutes"`
+	Reason          string `json:"reason"`
+}
+
+type BreakGlassEnableRequest struct {
+	ChallengeToken string `json:"challengeToken"`
+	Password       string `json:"password"`
+	ConfirmRisk    bool   `json:"confirmRisk"`
+}
+
+type BreakGlassEmergencyStopResponse struct {
+	OK                    bool   `json:"ok"`
+	ClearedHosts          int    `json:"clearedHosts"`
+	CancelledRuns         int    `json:"cancelledRuns"`
+	RejectedApprovals     int    `json:"rejectedApprovals"`
+	GlobalWriteKillSwitch bool   `json:"globalWriteKillSwitch"`
+	Message               string `json:"message"`
 }
 
 type ClaudeHostPoliciesResponse struct {

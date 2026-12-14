@@ -7,6 +7,10 @@ import {
 } from '@/lib/http'
 import {
   CLAUDE_DEFAULTS,
+  type BreakGlassChallengeRequest,
+  type BreakGlassChallengeResponse,
+  type BreakGlassEmergencyStopResponse,
+  type BreakGlassEnableRequest,
   type ClaudeAPIFormat,
   type ClaudeApprovalDTO,
   type ClaudeApprovalDecisionResponse,
@@ -189,6 +193,17 @@ export function normalizeHostPolicy(
       typeof raw?.debugShellRemainingSec === 'number' && Number.isFinite(raw.debugShellRemainingSec)
         ? Math.max(0, Math.floor(raw.debugShellRemainingSec))
         : 0,
+    breakGlassEnabled: Boolean(raw?.breakGlassEnabled),
+    breakGlassActive: Boolean(raw?.breakGlassActive),
+    breakGlassExpiresAt:
+      typeof raw?.breakGlassExpiresAt === 'string' && raw.breakGlassExpiresAt
+        ? raw.breakGlassExpiresAt
+        : null,
+    breakGlassRemainingSec:
+      typeof raw?.breakGlassRemainingSec === 'number' && Number.isFinite(raw.breakGlassRemainingSec)
+        ? Math.max(0, Math.floor(raw.breakGlassRemainingSec))
+        : 0,
+    breakGlassReason: typeof raw?.breakGlassReason === 'string' ? raw.breakGlassReason : '',
     hostNote: typeof raw?.hostNote === 'string' ? raw.hostNote : '',
     updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : undefined,
   }
@@ -767,6 +782,75 @@ export const claudeApi = {
       body: JSON.stringify(payload),
     })
     return normalizeHostPolicy(data)
+  },
+
+  async createBreakGlassChallenge(
+    hostId: string,
+    payload: BreakGlassChallengeRequest,
+  ): Promise<BreakGlassChallengeResponse> {
+    const encoded = encodeURIComponent(hostId)
+    const data = await requestClaudeJson<BreakGlassChallengeResponse>(
+      `/hosts/${encoded}/break-glass/challenge`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    )
+    return {
+      challengeToken: typeof data?.challengeToken === 'string' ? data.challengeToken : '',
+      expiresAt: typeof data?.expiresAt === 'string' ? data.expiresAt : '',
+      hostId: typeof data?.hostId === 'string' ? data.hostId : hostId,
+      hostName: typeof data?.hostName === 'string' ? data.hostName : hostId,
+      durationMinutes:
+        typeof data?.durationMinutes === 'number' && Number.isFinite(data.durationMinutes)
+          ? data.durationMinutes
+          : payload.durationMinutes,
+      reason: typeof data?.reason === 'string' ? data.reason : payload.reason,
+    }
+  },
+
+  async enableBreakGlass(
+    hostId: string,
+    payload: BreakGlassEnableRequest,
+  ): Promise<ClaudeHostPolicyDTO> {
+    const encoded = encodeURIComponent(hostId)
+    const data = await requestClaudeJson<ClaudeHostPolicyDTO>(
+      `/hosts/${encoded}/break-glass/enable`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    )
+    return normalizeHostPolicy(data)
+  },
+
+  async disableBreakGlass(hostId: string): Promise<ClaudeHostPolicyDTO> {
+    const encoded = encodeURIComponent(hostId)
+    const data = await requestClaudeJson<ClaudeHostPolicyDTO>(
+      `/hosts/${encoded}/break-glass/disable`,
+      {
+        method: 'POST',
+      },
+    )
+    return normalizeHostPolicy(data)
+  },
+
+  async emergencyStopBreakGlass(): Promise<BreakGlassEmergencyStopResponse> {
+    const data = await requestClaudeJson<BreakGlassEmergencyStopResponse>(
+      '/break-glass/emergency-stop',
+      {
+        method: 'POST',
+        timeoutMs: 10_000,
+      },
+    )
+    return {
+      ok: Boolean(data?.ok),
+      clearedHosts: typeof data?.clearedHosts === 'number' ? data.clearedHosts : 0,
+      cancelledRuns: typeof data?.cancelledRuns === 'number' ? data.cancelledRuns : 0,
+      rejectedApprovals: typeof data?.rejectedApprovals === 'number' ? data.rejectedApprovals : 0,
+      globalWriteKillSwitch: data?.globalWriteKillSwitch !== false,
+      message: typeof data?.message === 'string' ? data.message : '已执行 AI 一键急停。',
+    }
   },
 
   // 3. Persistent Sessions & History Cleanup
