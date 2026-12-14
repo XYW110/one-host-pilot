@@ -2714,10 +2714,12 @@ func (m *MemStore) UpsertClaudeHostPolicy(_ context.Context, rec ClaudeHostPolic
 	return &out, nil
 }
 
-func (m *MemStore) ClearAllClaudeBreakGlass(_ context.Context, now time.Time) (int, error) {
+func (m *MemStore) StopClaudeEmergency(_ context.Context, now time.Time) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ts := now.UTC()
+	m.claudeConfig.GlobalWriteKillSwitch = true
+	m.claudeConfig.UpdatedAt = ts
 	cleared := 0
 	for _, p := range m.claudePolicies {
 		if p.BreakGlassEnabled || p.BreakGlassExpiresAt != nil || p.BreakGlassReason != "" {

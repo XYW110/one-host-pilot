@@ -66,7 +66,7 @@ func validateEmergencyCommand(command string) string {
 }
 
 func (s *Server) isHostBreakGlassActive(policy *ClaudeHostPolicyRecord, globalKillSwitch bool, now time.Time) (active bool, remainingSec int) {
-	if policy == nil || globalKillSwitch || policy.PermissionTier == "disabled" {
+	if policy == nil || globalKillSwitch || policy.PermissionTier == "disabled" || !s.adminAuthEnabled() {
 		return false, 0
 	}
 	if !policy.BreakGlassEnabled || policy.BreakGlassExpiresAt == nil {
@@ -103,6 +103,65 @@ func (s *Server) isGlobalWriteKillSwitchOn(ctx context.Context) bool {
 		return false
 	}
 	return cfg.GlobalWriteKillSwitch
+}
+
+// Track emergency commands separately: stateless calls have no chat run to cancel.
+type breakGlassCommand struct {
+	hostID string
+	cancel context.CancelFunc
+}
+
+// Caller holds breakGlassMu. An empty hostID revokes every host.
+func (s *Server) revokeBreakGlassLocked(hostID string) {
+	for token, challenge := range s.breakGlassChallenges {
+		if hostID == "" || challenge.HostID == hostID {
+			delete(s.breakGlassChallenges, token)
+		}
+	}
+	for cmd := range s.breakGlassCommands {
+		if hostID == "" || cmd.hostID == hostID {
+			cmd.cancel()
+		}
+	}
+}
+
+// Approval can outlive a grant. Recheck the original window immediately before
+// dispatch, and register cancellation under the same lock used for revocation.
+func (s *Server) beginBreakGlassCommand(ctx context.Context, original ClaudeHostPolicyRecord, spec ClaudeToolSpec, approved bool) (context.Context, func(), bool) {
+	s.breakGlassMu.Lock()
+	defer s.breakGlassMu.Unlock()
+	cfg, err := s.store.GetClaudeConfig(ctx)
+	if err != nil || cfg == nil || cfg.GlobalWriteKillSwitch || original.BreakGlassExpiresAt == nil {
+		return nil, nil, false
+	}
+	current, err := s.store.GetClaudeHostPolicy(ctx, original.HostID)
+	if err != nil || current == nil || current.BreakGlassExpiresAt == nil || !current.BreakGlassExpiresAt.Equal(*original.BreakGlassExpiresAt) {
+		return nil, nil, false
+	}
+	host, err := s.store.GetHost(ctx, original.HostID, s.now().UTC())
+	if err != nil || host == nil || host.ProbeStatus == protocol.ProbeStatusDisconnected {
+		return nil, nil, false
+	}
+	mode, _ := s.resolveEffectiveToolPolicy(ctx, spec)
+	if mode == ClaudeToolModeDeny || (mode == ClaudeToolModeConfirm && !approved) {
+		return nil, nil, false
+	}
+	now := s.now().UTC()
+	if active, _ := s.isHostBreakGlassActive(current, false, now); !active || ctx.Err() != nil {
+		return nil, nil, false
+	}
+	run, cancel := context.WithTimeout(ctx, current.BreakGlassExpiresAt.Sub(now))
+	cmd := &breakGlassCommand{hostID: original.HostID, cancel: cancel}
+	if s.breakGlassCommands == nil {
+		s.breakGlassCommands = make(map[*breakGlassCommand]struct{})
+	}
+	s.breakGlassCommands[cmd] = struct{}{}
+	return run, func() {
+		cancel()
+		s.breakGlassMu.Lock()
+		delete(s.breakGlassCommands, cmd)
+		s.breakGlassMu.Unlock()
+	}, true
 }
 
 func generateBreakGlassChallengeToken() (string, error) {
@@ -380,18 +439,30 @@ func (s *Server) handleBreakGlassEnable(w http.ResponseWriter, r *http.Request) 
 	}
 	s.loginLimiter.clear(ip)
 
-	// Consume single-use challenge token atomically on success.
+	// Serialize the final check and grant with disable and emergency stop. Do not
+	// hold the lock during request body reads or password verification.
 	s.breakGlassMu.Lock()
-	ch, stillExists := s.breakGlassChallenges[token]
-	if stillExists && ch.HostID == hostID && ch.ExpiresAt.After(now) {
-		delete(s.breakGlassChallenges, token)
-	} else {
-		stillExists = false
-	}
-	s.breakGlassMu.Unlock()
-	if !stillExists {
+	defer s.breakGlassMu.Unlock()
+	now = s.now().UTC()
+	ch, exists = s.breakGlassChallenges[token]
+	if !exists || ch.HostID != hostID || !ch.ExpiresAt.After(now) {
 		writeError(w, http.StatusBadRequest, "破窗确认令牌已被使用或过期，请重新发起确认。")
 		return
+	}
+	delete(s.breakGlassChallenges, token)
+	cfg, err = s.store.GetClaudeConfig(r.Context())
+	if err != nil || cfg == nil || cfg.GlobalWriteKillSwitch || !s.adminAuthEnabled() {
+		writeError(w, http.StatusConflict, "无法确认授权条件，请检查管理鉴权与全局急停。")
+		return
+	}
+	latest, err := s.store.GetClaudeHostPolicy(r.Context(), hostID)
+	if errors.Is(err, ErrNotFound) {
+		cur = ClaudeHostPolicyRecord{HostID: hostID, PermissionTier: "read_only"}
+	} else if err != nil || latest == nil || latest.PermissionTier == "disabled" {
+		writeError(w, http.StatusConflict, "主机授权已变更或无法读取，未开启应急破窗。")
+		return
+	} else {
+		cur = *latest
 	}
 
 	exp := now.Add(time.Duration(ch.DurationMinutes) * time.Minute)
@@ -435,6 +506,9 @@ func (s *Server) handleBreakGlassDisable(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	s.breakGlassMu.Lock()
+	defer s.breakGlassMu.Unlock()
+	s.revokeBreakGlassLocked(hostID)
 	cur := s.effectiveHostPolicy(r.Context(), hostID)
 	cur.HostID = hostID
 	cur.BreakGlassEnabled = false
@@ -466,38 +540,26 @@ func (s *Server) handleBreakGlassDisable(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleBreakGlassEmergencyStop(w http.ResponseWriter, r *http.Request) {
 	now := s.now().UTC()
 
-	// 1. Clear all pending break-glass challenge tokens immediately.
+	// Commit both state changes even if the browser closes mid-request. Cancel
+	// active work regardless of whether the database is currently available.
 	s.breakGlassMu.Lock()
-	s.breakGlassChallenges = make(map[string]breakGlassChallenge)
+	s.revokeBreakGlassLocked("")
+	s.claudeMigrateMu.Lock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	clearedHosts, err := s.store.StopClaudeEmergency(ctx, now)
+	s.claudeMigrateMu.Unlock()
 	s.breakGlassMu.Unlock()
-
-	// 2. Clear break-glass on ALL hosts in DB.
-	clearedHosts, err := s.store.ClearAllClaudeBreakGlass(r.Context(), now)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("clear break-glass hosts failed: %v", err))
-		return
-	}
-
-	// 3. Engage GlobalWriteKillSwitch = true in claude_config.
-	cfg, err := s.store.GetClaudeConfig(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load claude config failed: %v", err))
-		return
-	}
-	nextCfg := *cfg
-	nextCfg.GlobalWriteKillSwitch = true
-	if _, err := s.store.UpsertClaudeConfig(r.Context(), nextCfg, now); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("enable global kill switch failed: %v", err))
-		return
-	}
-
-	// 4. Cancel all active Claude runs / in-flight SSH commands and reject pending approvals.
 	cancelledRuns, rejectedApprovals := s.cancelAllActiveClaudeRuns()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "已请求取消运行中任务，但未能持久化全局急停，请立即重试并核实主机状态。")
+		return
+	}
 
 	msg := fmt.Sprintf("已执行一键急停：关闭 %d 台主机破窗、中止 %d 个运行中任务、拒绝 %d 个待审批请求，并已开启全局 AI 写急停开关。",
 		clearedHosts, cancelledRuns, rejectedApprovals)
 
-	_, _ = s.store.AppendAuditLog(r.Context(), AuditLogInput{
+	_, _ = s.store.AppendAuditLog(ctx, AuditLogInput{
 		ID:              NewID("aud"),
 		CreatedAt:       now,
 		Actor:           "admin",

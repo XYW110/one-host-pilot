@@ -3661,9 +3661,16 @@ func (s *PGStore) UpsertClaudeHostPolicy(ctx context.Context, rec ClaudeHostPoli
 	return s.GetClaudeHostPolicy(ctx, rec.HostID)
 }
 
-func (s *PGStore) ClearAllClaudeBreakGlass(ctx context.Context, now time.Time) (int, error) {
+// StopClaudeEmergency revokes all windows and engages the write stop in one
+// statement. Do not overwrite unrelated settings from an earlier config read.
+func (s *PGStore) StopClaudeEmergency(ctx context.Context, now time.Time) (int, error) {
 	ts := now.UTC()
 	tag, err := s.pool.Exec(ctx, `
+		WITH stopped AS (
+			INSERT INTO claude_config (id, global_write_kill_switch, updated_at)
+			VALUES ('default', TRUE, $1)
+			ON CONFLICT (id) DO UPDATE SET global_write_kill_switch = TRUE, updated_at = $1
+		)
 		UPDATE claude_host_policies
 		SET break_glass_enabled = FALSE,
 		    break_glass_expires_at = NULL,

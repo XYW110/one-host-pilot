@@ -1990,6 +1990,9 @@ func (s *Server) runStreamingSSHCommand(
 		return "", err
 	}
 
+	if err := execCtx.Err(); err != nil {
+		return "", err
+	}
 	if err := session.Start(remoteCmd); err != nil {
 		return "", fmt.Errorf("启动远程命令失败: %w", err)
 	}
@@ -3532,7 +3535,15 @@ func (s *Server) executeClaudeToolInner(
 			timeout = claudeEmergencyMaxTO
 		}
 
-		rawOut, err := s.runStreamingSSHCommand(ctx, hostID, cmd, timeout, execCtx.Callbacks.OnChunk)
+		runCtx, finish, authorized := s.beginBreakGlassCommand(ctx, policy, spec, emgApprovedID != "")
+		if !authorized {
+			msg := "应急授权已失效、策略已变更或主机不可用，未执行命令。"
+			aid := recordAudit("claude_emergency_exec", protocol.AuditResultBlocked, msg, emgApprovedID != "")
+			return ClaudeToolExecResult{Status: "blocked", Category: spec.Category, HostID: hostID, HostName: hostName,
+				Summary: msg, Output: msg, ApprovalID: emgApprovedID, AuditID: aid, IsError: true}
+		}
+		defer finish()
+		rawOut, err := s.runStreamingSSHCommand(runCtx, hostID, cmd, timeout, execCtx.Callbacks.OnChunk)
 		trimmed, trunc := truncateHeadTail(rawOut, claudeMaxToolOutputBytes)
 		if err != nil {
 			aid := recordAudit("claude_emergency_exec", protocol.AuditResultFailed,

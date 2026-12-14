@@ -41,6 +41,9 @@ const QUICK_REASONS: ReadonlyArray<string> = [
   '应急修复防火墙与 SSH',
 ]
 
+const demoConfirmation = import.meta.env.VITE_DEMO_MODE === 'true'
+  ? '模拟环境：使用内置演示口令，无需输入真实密码。只模拟授权状态，不连接主机。'
+  : ''
 const step = ref<1 | 2>(1)
 const durationMinutes = ref<number>(15)
 const reason = ref<string>('')
@@ -78,7 +81,7 @@ const canSubmitStep1 = computed<boolean>(() => {
     durationMinutes.value <= 30 &&
     trimmedReason.length >= 2 &&
     trimmedReason.length <= 200 &&
-    passwordStep1.value.length > 0
+    (!!demoConfirmation || passwordStep1.value.length > 0)
   )
 })
 
@@ -89,7 +92,7 @@ const canSubmitStep2 = computed<boolean>(() => {
     !isChallengeExpired.value &&
     Boolean(challenge.value?.challengeToken) &&
     confirmRisk.value &&
-    passwordStep2.value.length > 0
+    (!!demoConfirmation || passwordStep2.value.length > 0)
   )
 })
 
@@ -169,7 +172,7 @@ async function handleSubmitStep1() {
   if (!canSubmitStep1.value) return
   submittingStep1.value = true
   errorMessage.value = null
-  const pwd = passwordStep1.value
+  const pwd = import.meta.env.VITE_DEMO_MODE === 'true' ? 'demo' : passwordStep1.value
   try {
     const res = await claudeStore.createBreakGlassChallenge(props.hostId, {
       password: pwd,
@@ -194,7 +197,7 @@ async function handleSubmitStep2() {
   if (!canSubmitStep2.value || !challenge.value) return
   submittingStep2.value = true
   errorMessage.value = null
-  const pwd = passwordStep2.value
+  const pwd = import.meta.env.VITE_DEMO_MODE === 'true' ? 'demo' : passwordStep2.value
   try {
     const updatedPolicy = await claudeStore.enableBreakGlass(props.hostId, {
       challengeToken: challenge.value.challengeToken,
@@ -338,10 +341,11 @@ async function handleSubmitStep2() {
         </div>
 
         <!-- 1st Admin Password -->
-        <div class="space-y-1.5">
+        <p v-if="demoConfirmation" class="rounded-md bg-muted p-3 text-[13px] text-ink">{{ demoConfirmation }}</p>
+        <div v-else class="space-y-1.5">
           <label for="bg-password-step1" class="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
             <KeyRound class="h-3.5 w-3.5 text-status-danger" />
-            <span>第 1 次输入管理密码 (OHP_ADMIN_KEY)</span>
+            <span>第 1 次输入当前面板管理密码</span>
           </label>
           <Input
             id="bg-password-step1"
@@ -396,10 +400,10 @@ async function handleSubmitStep2() {
             <span>最终高危风险核对（请务必确认）</span>
           </div>
           <ul class="list-disc space-y-1 pl-4 text-[11.5px] leading-relaxed text-foreground/90">
-            <li>窗口内<strong>免逐条审批直接执行</strong>（仅通过专属高危工具 <code>ssh_emergency_exec</code>）</li>
+            <li>窗口内默认<strong>免逐条审批直接执行</strong>，除非权限矩阵要求审批或禁用（仅通过专属高危工具 <code>ssh_emergency_exec</code>）</li>
             <li>允许检查/修改敏感路径（含 <code>authorized_keys</code>）、重启 <code>sshd</code> 与调整防火墙</li>
-            <li>仅保留整盘毁灭拦截（<code>rm -rf /</code>、<code>mkfs</code>、<code>dd</code> 写设备、Fork 炸弹）</li>
-            <li>到点自动关闭，页面顶部红条与抽屉内<strong>随时可一键急停</strong>并立即中断运行中命令</li>
+            <li>常规命令限制不再适用，仅拦截部分危险模式。输出可能包含敏感信息并发送给模型。</li>
+            <li>授权到期自动失效。<strong>一键急停</strong>会请求中止在途任务，不能撤销已生效的更改。</li>
           </ul>
         </div>
 
@@ -421,7 +425,8 @@ async function handleSubmitStep2() {
         </div>
 
         <!-- 2nd Admin Password (Intentionally Separate Input) -->
-        <div class="space-y-1.5">
+        <p v-if="demoConfirmation" class="rounded-md bg-muted p-3 text-[13px] text-ink">{{ demoConfirmation }}</p>
+        <div v-else class="space-y-1.5">
           <label for="bg-password-step2" class="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
             <KeyRound class="h-3.5 w-3.5 text-status-danger" />
             <span>第 2 次再次输入管理密码以最终授权</span>

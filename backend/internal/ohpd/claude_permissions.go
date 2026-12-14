@@ -255,6 +255,9 @@ func (s *Server) resolveEffectiveToolPolicy(ctx context.Context, spec ClaudeTool
 	}
 	policies, err := s.store.ListClaudeToolPolicies(ctx)
 	if err != nil {
+		if spec.Name == "ssh_emergency_exec" {
+			return ClaudeToolModeDeny, false
+		}
 		return def, false
 	}
 	if rec, ok := policies[spec.Name]; ok && isValidToolMode(rec.Mode) {

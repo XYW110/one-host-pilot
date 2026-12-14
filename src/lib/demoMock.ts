@@ -4047,6 +4047,7 @@ export async function handleDemoApiRequest<T>(
         '- 用 ⌘ K / Ctrl K 跨主机搜索容器、systemd 服务、域名和证书，直接定位目标。',
         '- Docker 与 systemd 日志可按行选取，先检查脱敏草稿，再决定是否发送给 AI。',
         '- 手机新增底部导航和 Web SSH 软键。已有 0.3.3 探针无需升级。',
+        '- 新增按主机限时授权的应急破窗与一键急停。共 36 项登记工具，破窗工具默认隐藏。',
       ].join('\n'),
       publishedAt: nowIso(-7200),
       checkedAt: nowIso(),
@@ -8294,8 +8295,8 @@ export async function handleDemoApiRequest<T>(
       return makeResponse(400, { error: '该主机当前为禁止接入状态，无法开启高危应急破窗。' }, rawUrl, accept)
     }
     const password = typeof body.password === 'string' ? body.password.trim() : ''
-    if (!password) {
-      return makeResponse(401, { error: '管理密码校验失败（演示模式可输入 demo 或任意非空密码）。' }, rawUrl, accept)
+    if (password !== 'demo') {
+      return makeResponse(400, { error: '仅可使用内置模拟口令。' }, rawUrl, accept)
     }
     const durationMinutes = Number(body.durationMinutes)
     if (!Number.isFinite(durationMinutes) || durationMinutes < 5 || durationMinutes > 30) {
@@ -8350,13 +8351,13 @@ export async function handleDemoApiRequest<T>(
     }
     const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : ''
     const chal = demoBreakGlassChallenges.get(challengeToken)
-    if (!chal || chal.hostId !== hostId || Date.now() > chal.expiresAtMs) {
+    if (!chal || chal.hostId !== hostId || Date.now() >= chal.expiresAtMs) {
       demoBreakGlassChallenges.delete(challengeToken)
       return makeResponse(400, { error: '验证令牌无效或已过期，请返回步骤 1 重新验证。' }, rawUrl, accept)
     }
     const password = typeof body.password === 'string' ? body.password.trim() : ''
-    if (!password) {
-      return makeResponse(401, { error: '第 2 次管理密码校验失败。' }, rawUrl, accept)
+    if (password !== 'demo' || policy.permissionTier === 'disabled') {
+      return makeResponse(400, { error: '模拟验证未通过或主机已禁用 AI。' }, rawUrl, accept)
     }
     demoBreakGlassChallenges.delete(challengeToken)
 

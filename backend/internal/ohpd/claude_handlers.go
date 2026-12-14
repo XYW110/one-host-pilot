@@ -234,12 +234,6 @@ func resolveClaudeModel(explicit string, cfg *ClaudeConfigRecord) string {
 }
 
 func (s *Server) handlePutClaudeConfig(w http.ResponseWriter, r *http.Request) {
-	cur, err := s.ensureLegacyClaudeConfigMigrated(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load claude config failed: %v", err))
-		return
-	}
-
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBodyBytes))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "read request body failed")
@@ -256,6 +250,14 @@ func (s *Server) handlePutClaudeConfig(w http.ResponseWriter, r *http.Request) {
 		req.CustomModelsSet = true
 	}
 
+	// Serialize read-modify-write with the emergency stop, after reading the body.
+	s.breakGlassMu.Lock()
+	defer s.breakGlassMu.Unlock()
+	cur, err := s.ensureLegacyClaudeConfigMigrated(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load claude config failed: %v", err))
+		return
+	}
 	next := *cur
 	if req.RuntimeMode != nil {
 		rm, ok := normalizeRuntimeMode(*req.RuntimeMode)
@@ -399,6 +401,9 @@ func (s *Server) handlePutClaudeConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if saved.GlobalWriteKillSwitch {
+		s.revokeBreakGlassLocked("")
+	}
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
 		actor = "admin"
@@ -713,11 +718,14 @@ func (s *Server) handlePutClaudeHostPolicy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	s.breakGlassMu.Lock()
+	defer s.breakGlassMu.Unlock()
 	cur := s.effectiveHostPolicy(r.Context(), hostID)
 	cur.HostID = hostID
 	cur.PermissionTier = tier
 	cur.HostNote = note
 	if tier == "disabled" {
+		s.revokeBreakGlassLocked(hostID)
 		cur.DebugShellEnabled = false
 		cur.DebugShellExpiresAt = nil
 		cur.BreakGlassEnabled = false
@@ -770,6 +778,8 @@ func (s *Server) handleToggleClaudeDebugShell(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	s.breakGlassMu.Lock()
+	defer s.breakGlassMu.Unlock()
 	cur := s.effectiveHostPolicy(r.Context(), hostID)
 	cur.HostID = hostID
 	detail := ""

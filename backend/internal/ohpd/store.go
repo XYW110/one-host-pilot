@@ -593,7 +593,7 @@ type Store interface {
 	ListClaudeHostPolicies(ctx context.Context) (map[string]ClaudeHostPolicyRecord, error)
 	GetClaudeHostPolicy(ctx context.Context, hostID string) (*ClaudeHostPolicyRecord, error)
 	UpsertClaudeHostPolicy(ctx context.Context, rec ClaudeHostPolicyRecord, now time.Time) (*ClaudeHostPolicyRecord, error)
-	ClearAllClaudeBreakGlass(ctx context.Context, now time.Time) (int, error)
+	StopClaudeEmergency(ctx context.Context, now time.Time) (int, error)
 	ListClaudeSessions(ctx context.Context, filter ClaudeSessionFilter) ([]protocol.ClaudeSessionSummaryDTO, error)
 	CreateClaudeSession(ctx context.Context, sess protocol.ClaudeSessionSummaryDTO, now time.Time) (*protocol.ClaudeSessionSummaryDTO, error)
 	GetClaudeSessionDetail(ctx context.Context, id string) (*protocol.ClaudeSessionDetailDTO, error)

@@ -61,6 +61,7 @@ type Server struct {
 	claudeRunBindings     map[string]*claudeRunBinding
 	breakGlassMu          sync.Mutex
 	breakGlassChallenges  map[string]breakGlassChallenge
+	breakGlassCommands    map[*breakGlassCommand]struct{}
 	claudeRunnerHealthMu  sync.Mutex
 	claudeRunnerHealthURL string
 	claudeRunnerHealthAt  time.Time

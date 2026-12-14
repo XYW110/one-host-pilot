@@ -347,6 +347,55 @@ func TestBreakGlass_MCPVisibilityEmergencyGuardAndRealSSHExecution(t *testing.T)
 	}
 }
 
+func TestBreakGlass_RecheckAfterApproval(t *testing.T) {
+	for _, change := range []string{"expired", "revoked", "replaced", "denied", "stopped"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := context.Background()
+			srv, store := newBreakGlassTestServer(t, "test-local-admin")
+			now := time.Now().UTC()
+			srv.SetClock(func() time.Time { return now })
+			const id = "host-recheck"
+			registerOnlineHostForBG(t, srv, map[string]string{HeaderAdminKey: "test-local-admin"}, id, "Test host", "192.0.2.30", now)
+			exp := now.Add(5 * time.Minute)
+			grant := ClaudeHostPolicyRecord{HostID: id, PermissionTier: "confirm_write", BreakGlassEnabled: true, BreakGlassExpiresAt: &exp}
+			if _, err := store.UpsertClaudeHostPolicy(ctx, grant, now); err != nil {
+				t.Fatal(err)
+			}
+			rule := ClaudeToolPolicyRecord{ToolName: "ssh_emergency_exec", Mode: ClaudeToolModeConfirm}
+			if err := store.UpsertClaudeToolPolicies(ctx, []ClaudeToolPolicyRecord{rule}, now); err != nil {
+				t.Fatal(err)
+			}
+			var approved bool
+			res := srv.executeClaudeTool(ctx, rule.ToolName, json.RawMessage(`{"hostId":"host-recheck","command":"uptime"}`), ClaudeToolExecContext{
+				Interactive: true, SessionID: "test-session", MessageID: "test-msg", ToolCallID: "test-call",
+				Callbacks: ClaudeToolCallbacks{OnApprovalRequired: func(appr protocol.ClaudeApprovalDTO) {
+					switch change {
+					case "expired":
+						now = exp
+					case "revoked":
+						grant.BreakGlassEnabled = false
+						_, _ = store.UpsertClaudeHostPolicy(ctx, grant, now)
+					case "replaced":
+						later := exp.Add(time.Minute)
+						grant.BreakGlassExpiresAt = &later
+						_, _ = store.UpsertClaudeHostPolicy(ctx, grant, now)
+					case "denied":
+						rule.Mode = ClaudeToolModeDeny
+						_ = store.UpsertClaudeToolPolicies(ctx, []ClaudeToolPolicyRecord{rule}, now)
+					case "stopped":
+						_, _ = store.StopClaudeEmergency(ctx, now)
+					}
+					approved = true
+					srv.notifyApprovalWaiter(appr.ID, "approved")
+				}},
+			})
+			if !approved || res.Status != "blocked" || res.ApprovalID == "" {
+				t.Fatalf("expected stale grant rejected after approval: %+v", res)
+			}
+		})
+	}
+}
+
 func TestBreakGlass_EmergencyStopCancelsRunsRejectsApprovalsAndEngagesKillSwitch(t *testing.T) {
 	const adminKey = "ohp_EmergencyStopKey_2026"
 	authHdr := map[string]string{HeaderAdminKey: adminKey}
@@ -372,6 +421,30 @@ func TestBreakGlass_EmergencyStopCancelsRunsRejectsApprovalsAndEngagesKillSwitch
 	}
 	enableBG("host-es-1")
 	enableBG("host-es-2")
+
+	// Stateless calls have no run binding and must still be cancellable.
+	spec, _ := findClaudeToolSpec("ssh_emergency_exec")
+	start := func(id string) context.Context {
+		t.Helper()
+		grant := srv.effectiveHostPolicy(context.Background(), id)
+		run, finish, ok := srv.beginBreakGlassCommand(context.Background(), grant, spec, false)
+		if !ok {
+			t.Fatal("expected active grant")
+		}
+		t.Cleanup(finish)
+		return run
+	}
+	first, second := start("host-es-1"), start("host-es-2")
+	disabled := doReqWithCookie(t, srv, http.MethodPost, "/api/v1/claude/hosts/host-es-1/break-glass/disable", nil, authHdr)
+	if disabled.Code != http.StatusOK || first.Err() == nil || second.Err() != nil {
+		t.Fatal("single-host revocation must cancel only that host's commands")
+	}
+	enableBG("host-es-1")
+	t.Cleanup(func() {
+		if second.Err() == nil {
+			t.Error("emergency stop did not cancel stateless command")
+		}
+	})
 
 	// Register an active cancellable run binding AND a pending approval waiter!
 	runCtx, runCancel := context.WithCancel(context.Background())
