@@ -71,9 +71,9 @@ OH Pilot 默认以 **4 个独立容器**运行在专属 Docker 网桥 `ohp-net` 
 | 容器名 | 镜像（Docker Hub 版） | 宿主机端口 | 持久化目录 | 职责与安全边界 |
 | :--- | :--- | :--- | :--- | :--- |
 | `ohp-postgres` | `postgres:18-alpine` | **无**（仅内网 `:5432`） | `./data/postgres:/var/lib/postgresql` | 存放主机元数据、探针快照、加密凭据与审计记录，不对外暴露端口 |
-| `ohp-api` | `xyw110/one-host-pilot-api:latest` | `127.0.0.1:18090`（本机管理）<br>`0.0.0.0:19114`（纯探针） | `./data/ssh:/etc/ohp/ssh`（`0700`） | Go 控制面：`cap_drop: [ALL]`、注入 `host.docker.internal`；内置预编译 `linux/amd64` 与 `linux/arm64` 探针包与 `sha256sums.txt`，被管机直接从主控 `:19114` 拉取，无需访问 GitHub |
-| `ohp-web` | `xyw110/one-host-pilot-web:latest` | `${OHP_WEB_PORT:-19113}:80` | 无（只读根文件系统 + tmpfs） | 静态前端 + 内置 Nginx 代理 `/api/` 与 `/install/`，与本地开发 `:5173` 错开 |
-| `ohp-claude` | `xyw110/one-host-pilot-claude:latest` | **无**（仅内网 `:18095`） | `./data/claude:/home/claude/.claude`（`1000:1000`） | 可选容器：非 root 运行官方 `@anthropic-ai/claude-code` CLI，容器内无数据库密码、管理密钥或 SSH 私钥；每轮对话仅签发限 `POST /api/v1/mcp` 的短时令牌，结束立即失效 |
+| `ohp-api` | `baofengzhongdeni/one-host-pilot-api:latest` | `127.0.0.1:18090`（本机管理）<br>`0.0.0.0:19114`（纯探针） | `./data/ssh:/etc/ohp/ssh`（`0700`） | Go 控制面：`cap_drop: [ALL]`、注入 `host.docker.internal`；内置预编译 `linux/amd64` 与 `linux/arm64` 探针包与 `sha256sums.txt`，被管机直接从主控 `:19114` 拉取，无需访问 GitHub |
+| `ohp-web` | `baofengzhongdeni/one-host-pilot-web:latest` | `${OHP_WEB_PORT:-19113}:80` | 无（只读根文件系统 + tmpfs） | 静态前端 + 内置 Nginx 代理 `/api/` 与 `/install/`，与本地开发 `:5173` 错开 |
+| `ohp-claude` | `baofengzhongdeni/one-host-pilot-claude:latest` | **无**（仅内网 `:18095`） | `./data/claude:/home/claude/.claude`（`1000:1000`） | 可选容器：非 root 运行官方 `@anthropic-ai/claude-code` CLI，容器内无数据库密码、管理密钥或 SSH 私钥；每轮对话仅签发限 `POST /api/v1/mcp` 的短时令牌，结束立即失效 |
 
 ### `:19114` 纯探针端口白名单与状态语义
 

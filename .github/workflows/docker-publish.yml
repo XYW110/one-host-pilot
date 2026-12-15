@@ -53,7 +53,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: xyw110/one-host-pilot-${{ matrix.component }}
+          images: baofengzhongdeni/one-host-pilot-${{ matrix.component }}
           flavor: |
             latest=false
           tags: |

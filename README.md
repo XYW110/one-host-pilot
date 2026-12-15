@@ -15,7 +15,7 @@
 > ## 自建安全加固版（XYW110 fork）
 >
 > - **安全审计与修复记录**：[docs/security/SECURITY_AUDIT_REPORT.md](./docs/security/SECURITY_AUDIT_REPORT.md)（含 4 份原始审计报告、修复台账、残余风险、镜像扫描与外联抓包结果）。
-> - **自建镜像（Docker Hub，公开）**：`xyw110/one-host-pilot-api`、`xyw110/one-host-pilot-web`、`xyw110/one-host-pilot-claude`；由本仓库 GitHub Actions 构建多架构镜像并附带 SBOM/Provenance。
+> - **自建镜像（Docker Hub，公开）**：`baofengzhongdeni/one-host-pilot-api`、`baofengzhongdeni/one-host-pilot-web`、`baofengzhongdeni/one-host-pilot-claude`；由本仓库 GitHub Actions 构建多架构镜像并附带 SBOM/Provenance。
 > - **脚本与探针分发**：GitHub Release 附带探针二进制、脚本、compose 模板与 `SHA256SUMS.txt`；也可通过 jsDelivr 获取脚本，例如：
 >   `curl -fsSL https://cdn.jsdelivr.net/gh/XYW110/one-host-pilot@main/deploy/bootstrap.sh | bash`
 > - **本地自编译**：`./deploy/build-images.sh [tag]`（Windows：`.\deploy\build-images.ps1 -Tag audit`）；基础镜像固定官方版本 + manifest digest，国内可设置 `REGISTRY_MIRROR=docker.m.daocloud.io`（或参考 [deploy/docker/daemon.json.example](./deploy/docker/daemon.json.example) 配置 Docker 镜像加速）。
@@ -189,9 +189,9 @@ AI 调用工具执行的只读命令会实时显示在右下角悬浮终端（Pi
 | 容器 | 镜像 | 宿主机端口 | 持久化目录 | 职责 |
 | :--- | :--- | :--- | :--- | :--- |
 | `ohp-postgres` | `postgres:18-alpine` | **无**（仅 `ohp-net:5432`） | `./data/postgres` | 存储主机状态、AES-256-GCM 加密凭据与操作记录 |
-| `ohp-api` | `xyw110/one-host-pilot-api:latest` | `127.0.0.1:18090`<br>`0.0.0.0:19114` | `./data/ssh`（`0700`） | Go 控制面服务；`:19114` 仅开放探针上报与安装脚本分发 |
-| `ohp-web` | `xyw110/one-host-pilot-web:latest` | `${OHP_WEB_PORT:-19113}:80` | 无（只读根文件系统） | Nginx 静态前端与 `/api` 反代（支持 WebSocket 与 SSE） |
-| `ohp-claude` | `xyw110/one-host-pilot-claude:latest` | **无**（仅 `ohp-net:18095`） | `./data/claude`（`1000:1000`） | 独立非 root `@anthropic-ai/claude-code` 运行容器，无 SSH/DB 密钥 |
+| `ohp-api` | `baofengzhongdeni/one-host-pilot-api:latest` | `127.0.0.1:18090`<br>`0.0.0.0:19114` | `./data/ssh`（`0700`） | Go 控制面服务；`:19114` 仅开放探针上报与安装脚本分发 |
+| `ohp-web` | `baofengzhongdeni/one-host-pilot-web:latest` | `${OHP_WEB_PORT:-19113}:80` | 无（只读根文件系统） | Nginx 静态前端与 `/api` 反代（支持 WebSocket 与 SSE） |
+| `ohp-claude` | `baofengzhongdeni/one-host-pilot-claude:latest` | **无**（仅 `ohp-net:18095`） | `./data/claude`（`1000:1000`） | 独立非 root `@anthropic-ai/claude-code` 运行容器，无 SSH/DB 密钥 |
 
 ---
 

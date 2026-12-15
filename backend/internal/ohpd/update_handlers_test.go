@@ -73,9 +73,9 @@ func TestSystemUpdateCheck_CacheDetectionAndOutdatedProbes(t *testing.T) {
 
 	// Seed master Docker host (only ohp-api + ohp-web running; ohp-claude intentionally stopped).
 	regMaster := registerAndReportHost(t, store, now, "host-master", "主控宿主机", probe.ProbeVersion, []protocol.ProbeDockerContainer{
-		{ID: "c1", Name: "ohp-api", Image: "xyw110/one-host-pilot-api:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-api", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
-		{ID: "c2", Name: "ohp-web", Image: "xyw110/one-host-pilot-web:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-web", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
-		{ID: "c3", Name: "ohp-claude", Image: "xyw110/one-host-pilot-claude:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-claude", ComposeWorkdir: "/opt/one-host-pilot", State: "exited", Health: "none"},
+		{ID: "c1", Name: "ohp-api", Image: "baofengzhongdeni/one-host-pilot-api:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-api", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
+		{ID: "c2", Name: "ohp-web", Image: "baofengzhongdeni/one-host-pilot-web:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-web", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
+		{ID: "c3", Name: "ohp-claude", Image: "baofengzhongdeni/one-host-pilot-claude:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-claude", ComposeWorkdir: "/opt/one-host-pilot", State: "exited", Health: "none"},
 	})
 	_ = regMaster
 	if _, err := store.UpsertHostSSHConfig(context.Background(), HostSSHConfigRecord{
@@ -153,8 +153,8 @@ func TestSystemSelfUpgrade_TwoPhaseRollbackAndConfirmGate(t *testing.T) {
 	srv.SetClock(func() time.Time { return now })
 
 	registerAndReportHost(t, store, now, "host-master", "主控宿主机", probe.ProbeVersion, []protocol.ProbeDockerContainer{
-		{ID: "c1", Name: "ohp-api", Image: "xyw110/one-host-pilot-api:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-api", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
-		{ID: "c2", Name: "ohp-web", Image: "xyw110/one-host-pilot-web:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-web", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
+		{ID: "c1", Name: "ohp-api", Image: "baofengzhongdeni/one-host-pilot-api:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-api", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
+		{ID: "c2", Name: "ohp-web", Image: "baofengzhongdeni/one-host-pilot-web:latest", ComposeProject: "one-host-pilot", ComposeService: "ohp-web", ComposeWorkdir: "/opt/one-host-pilot", State: "running", Health: "healthy"},
 	})
 	_, _ = store.UpsertHostSSHConfig(context.Background(), HostSSHConfigRecord{
 		HostID:  "host-master",

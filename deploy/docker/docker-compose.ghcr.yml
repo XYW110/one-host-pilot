@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   ohp-api:
-    image: xyw110/one-host-pilot-api:${OHP_IMAGE_TAG:-latest}
+    image: baofengzhongdeni/one-host-pilot-api:${OHP_IMAGE_TAG:-latest}
     container_name: ohp-api
     logging: *default-logging
     env_file:
@@ -80,7 +80,7 @@ services:
     restart: unless-stopped
 
   ohp-web:
-    image: xyw110/one-host-pilot-web:${OHP_IMAGE_TAG:-latest}
+    image: baofengzhongdeni/one-host-pilot-web:${OHP_IMAGE_TAG:-latest}
     container_name: ohp-web
     logging: *default-logging
     ports:
@@ -106,7 +106,7 @@ services:
     restart: unless-stopped
 
   ohp-claude:
-    image: xyw110/one-host-pilot-claude:${OHP_IMAGE_TAG:-latest}
+    image: baofengzhongdeni/one-host-pilot-claude:${OHP_IMAGE_TAG:-latest}
     container_name: ohp-claude
     logging: *default-logging
     mem_limit: ${OHP_CLAUDE_MEM_LIMIT:-768m}

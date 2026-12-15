@@ -14,8 +14,8 @@ is this repository at the exact release tag/source snapshot used to build the
 published images and binaries.
 
 Published artifacts (when released from this repository):
-  Docker Hub: xyw110/one-host-pilot-api, xyw110/one-host-pilot-web,
-              xyw110/one-host-pilot-claude
+  Docker Hub: baofengzhongdeni/one-host-pilot-api, baofengzhongdeni/one-host-pilot-web,
+              baofengzhongdeni/one-host-pilot-claude
   GitHub Releases: probe binaries, scripts, compose template and SHA256SUMS.txt
   jsDelivr: https://cdn.jsdelivr.net/gh/XYW110/one-host-pilot@<tag>/...
 

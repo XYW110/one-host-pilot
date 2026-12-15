@@ -10,7 +10,7 @@ TAG="${1:-${OHP_IMAGE_TAG:-local}}"
 REGISTRY_MIRROR="${REGISTRY_MIRROR:-docker.m.daocloud.io}"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
 APT_MIRROR="${APT_MIRROR:-repo.huaweicloud.com}"
-NAMESPACE="${DOCKERHUB_NAMESPACE:-xyw110}"
+NAMESPACE="${DOCKERHUB_NAMESPACE:-baofengzhongdeni}"
 
 echo "==> Building images with TAG=${TAG}, REGISTRY_MIRROR=${REGISTRY_MIRROR}"
 docker build --build-arg "REGISTRY_MIRROR=${REGISTRY_MIRROR}" -f Dockerfile.backend  -t "${NAMESPACE}/one-host-pilot-api:${TAG}" .

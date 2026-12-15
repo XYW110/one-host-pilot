@@ -245,10 +245,10 @@ cd /opt/one-host-pilot && docker compose --env-file .env ps
 
 ```text
 NAME           IMAGE                                                  STATUS
-ohp-api        xyw110/one-host-pilot-api:latest          Up 42 seconds (healthy)
-ohp-claude     xyw110/one-host-pilot-claude:latest       Up 48 seconds (healthy)
+ohp-api        baofengzhongdeni/one-host-pilot-api:latest          Up 42 seconds (healthy)
+ohp-claude     baofengzhongdeni/one-host-pilot-claude:latest       Up 48 seconds (healthy)
 ohp-postgres   postgres:18-alpine                                     Up 52 seconds (healthy)
-ohp-web        xyw110/one-host-pilot-web:latest          Up 38 seconds (healthy)
+ohp-web        baofengzhongdeni/one-host-pilot-web:latest          Up 38 seconds (healthy)
 ```
 
 ```bash

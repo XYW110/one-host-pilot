@@ -6,7 +6,7 @@ param(
   [string]$RegistryMirror = $(if ($env:REGISTRY_MIRROR) { $env:REGISTRY_MIRROR } else { 'docker.m.daocloud.io' }),
   [string]$NpmRegistry = $(if ($env:NPM_REGISTRY) { $env:NPM_REGISTRY } else { 'https://registry.npmmirror.com' }),
   [string]$AptMirror = $(if ($env:APT_MIRROR) { $env:APT_MIRROR } else { 'repo.huaweicloud.com' }),
-  [string]$Namespace = $(if ($env:DOCKERHUB_NAMESPACE) { $env:DOCKERHUB_NAMESPACE } else { 'xyw110' })
+  [string]$Namespace = $(if ($env:DOCKERHUB_NAMESPACE) { $env:DOCKERHUB_NAMESPACE } else { 'baofengzhongdeni' })
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)

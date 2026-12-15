@@ -4100,8 +4100,8 @@ export async function handleDemoApiRequest<T>(
       output: [
         '[demo] snapshotting rollback images: ohp-rollback/ohp-api:prev, ohp-rollback/ohp-web:prev',
         '[demo] docker compose pull ohp-api ohp-web',
-        `[+] Pulling xyw110/one-host-pilot-api:${targetVer} ... done`,
-        `[+] Pulling xyw110/one-host-pilot-web:${targetVer} ... done`,
+        `[+] Pulling baofengzhongdeni/one-host-pilot-api:${targetVer} ... done`,
+        `[+] Pulling baofengzhongdeni/one-host-pilot-web:${targetVer} ... done`,
         '[demo] detached apply job scheduled via systemd-run (auto-rollback armed)',
       ].join('\n'),
       manualCommand:

@@ -13,7 +13,7 @@
 
 1. **未发现有意植入的后门**：没有隐藏账号、隐藏免鉴权路由、硬编码生产凭据、向陌生域名/IP 回传数据的代码；Git 历史 70 个提交、3 位作者，未发现真实私钥/云密钥/可疑二进制（命中均为测试占位 PEM）。
 2. **发现并修复了多处真实可被利用的安全问题**，重点包括：AI 只读命令 `sed` 任意命令执行、只读白名单含可写命令、写审批与急停竞态、`X-Forwarded-For` 伪造绕过限流与 PBKDF2 无速率限制、探针安装校验 fail-open 与符号链接任意文件写入、管理密钥留空退化为无鉴权、Runner 未鉴权可被畸形 URL 打崩、前端静态响应缺少 CSP 等。
-3. **发布产物已改为全部自建产物**：Dockerfile 固定官方基础镜像版本 + manifest digest，支持国内镜像源；CI 推送到 Docker Hub `xyw110/one-host-pilot-{api,web,claude}` 并创建 GitHub Release（探针/脚本/校验和）；仓库内上游链接、更新检查地址、compose 镜像已替换为 `XYW110` / `xyw110`。
+3. **发布产物已改为全部自建产物**：Dockerfile 固定官方基础镜像版本 + manifest digest，支持国内镜像源；CI 推送到 Docker Hub `baofengzhongdeni/one-host-pilot-{api,web,claude}` 并创建 GitHub Release（探针/脚本/校验和）；仓库内上游链接、更新检查地址、compose 镜像已替换为 `XYW110`（GitHub）/ `baofengzhongdeni`（Docker Hub）。
 4. **剩余风险已逐条登记**（见第四节），主要为需要产品交互或上游修复才能彻底解决的项目，不阻塞自建镜像使用。
 
 ## 二、修复台账（已落地）
@@ -71,7 +71,7 @@
 | S-1 | 严重 | 空管理密钥关闭鉴权 | **已修复**（同 C-01） |
 | H-1 | 高 | 示例占位密钥可直接生效 | **已修复**：重写 `.env.docker.example`，所有密钥要求现场生成；entrypoint 拒绝已知占位值 |
 | H-2 | 高 | 探针安装校验 fail-open | **已修复**（同 H-05） |
-| H-3 | 高 | bootstrap/文档/更新源指向原作者上游 | **已修复**：全仓 16 个文件替换为 `XYW110` / `xyw110`；bootstrap 参数增加端口/路径/tag/probe-url 严格校验；发布物支持 jsDelivr 与 GitHub Release |
+| H-3 | 高 | bootstrap/文档/更新源指向原作者上游 | **已修复**：全仓 16 个文件替换为 `XYW110`（GitHub）/ `baofengzhongdeni`（Docker Hub）；bootstrap 参数增加端口/路径/tag/probe-url 严格校验；发布物支持 jsDelivr 与 GitHub Release |
 | H-4 | 高 | `--ssh-pubkey` 跟随符号链接写 `authorized_keys` | **已修复**：安装脚本拒绝 home/.ssh/authorized_keys 为符号链接以及非普通文件 |
 | M-1 | 中 | Token 走 argv | **已修复**（同 M-01） |
 | M-3 | 中 | 容器加固缺口 | **部分修复**：保留原有 `cap_drop: ALL`/`read_only`/`no-new-privileges`，镜像改为非 root 运行（claude 已是 claude 用户；backend/web 仍以原运行方式，残余）/基础系统升级；已登记 root 运行残余 |
@@ -88,7 +88,7 @@
   - 升级后（`GOTOOLCHAIN=go1.26.12`）：`No vulnerabilities found`（0 个可达漏洞；0 imports；仅 1 个未被调用的模块级告警）。
 - **前端**：`bun run build`（`vue-tsc --noEmit && vite build`）通过；`bun test tests` 9/9 通过；`bun audit` 报告 2 个 moderate（仅开发依赖）。
 - **Runner**：Linux 容器 `node:22-slim` 下 `node --test deploy/claude-runner/server.test.mjs` 7/7 通过；`node --check` 通过。
-- **镜像构建**（本机经 `docker.m.daocloud.io`）：`xyw110/one-host-pilot-api:audit`、`-web:audit`、`-claude:audit` 均构建成功（多阶段、固定 digest）。
+- **镜像构建**（本机经 `docker.m.daocloud.io`）：`baofengzhongdeni/one-host-pilot-api:audit`、`-web:audit`、`-claude:audit` 均构建成功（多阶段、固定 digest）。
 - **镜像扫描（Trivy，HIGH/CRITICAL）**：
   - `api`：0 HIGH / 0 CRITICAL（升级至 alpine:3.24 + `apk upgrade` 后）
   - `web`：0 HIGH / 0 CRITICAL（升级至 nginx:1.29-alpine + `apk upgrade` 后）
@@ -110,4 +110,4 @@
 7. **前端开发依赖**：`vue-tsc` 链上 `minimatch` 2 个 moderate，不影响生产运行时；升级 `vue-tsc`/devDependencies 后清零。
 8. **容器仍以 root 运行的 api/postgres**：受 `cap_drop: ALL` 与网络隔离缓解；若挂载卷权限允许可进一步切换非 root。
 9. **systemd 宿主服务**：`ohpd.service` 在本机直装模式下仍以 root 运行且沙箱较弱；推荐使用 Docker 部署（本仓库默认路径）。
-10. **发布前配置**：需在 GitHub 仓库 Secrets 配置 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`，并推送 `v*` tag 触发镜像推送与 Release；Docker Hub 需先创建 3 个公开仓库 `xyw110/one-host-pilot-{api,web,claude}`。
+10. **发布前配置**：需在 GitHub 仓库 Secrets 配置 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`，并推送 `v*` tag 触发镜像推送与 Release；Docker Hub 需先创建 3 个公开仓库 `baofengzhongdeni/one-host-pilot-{api,web,claude}`。
