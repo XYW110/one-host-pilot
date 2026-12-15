@@ -30,7 +30,7 @@ body:
     id: deployment
     attributes:
       label: 部署方式与版本
-      description: 说明使用 GHCR 镜像、本地源码构建还是源码直跑，以及 commit SHA 或镜像 tag
+      description: 说明使用 Docker Hub 镜像、本地源码构建还是源码直跑，以及 commit SHA 或镜像 tag
       placeholder: 例如：Docker Compose (ghcr.io latest) / commit c46132a
     validations:
       required: true

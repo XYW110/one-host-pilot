@@ -211,7 +211,19 @@ install_ssh_pubkey() {
   local ssh_dir="${SSH_HOME}/.ssh"
   local auth_keys="${ssh_dir}/authorized_keys"
 
+  if [[ -L "${SSH_HOME}" ]]; then
+    die "Refusing to write authorized_keys: home directory '${SSH_HOME}' is a symlink."
+  fi
   mkdir -p "${ssh_dir}"
+  if [[ -L "${ssh_dir}" ]]; then
+    die "Refusing to write authorized_keys: '${ssh_dir}' is a symlink."
+  fi
+  if [[ -L "${auth_keys}" ]]; then
+    die "Refusing to write authorized_keys: '${auth_keys}' is a symlink."
+  fi
+  if [[ -e "${auth_keys}" && ! -f "${auth_keys}" ]]; then
+    die "Refusing to write authorized_keys: '${auth_keys}' is not a regular file."
+  fi
   chmod 700 "${ssh_dir}"
   touch "${auth_keys}"
   chmod 600 "${auth_keys}"
@@ -303,7 +315,7 @@ verify_sha256() {
   local file="$1"
   local artifact="$2"
   if [[ "${HAS_SUMS}" -ne 1 ]]; then
-    return 0
+    die "Checksum manifest sha256sums.txt is required; refusing to install unverified ${artifact} (use --insecure only for TLS, never to skip integrity)."
   fi
   local expected
   expected="$(awk -v name="${artifact}" '{
@@ -311,8 +323,7 @@ verify_sha256() {
     if (f == name) { print tolower($1); exit }
   }' "${SUMS_FILE}")"
   if [[ -z "${expected}" ]]; then
-    log_warn "No checksum entry for ${artifact} in sha256sums.txt; skipping verification for this file."
-    return 0
+    die "No checksum entry for ${artifact} in sha256sums.txt; refusing to install unverified binary."
   fi
   local actual
   actual="$(compute_sha256 "${file}")" || die "Neither sha256sum nor shasum found to verify ${artifact}"
@@ -428,6 +439,11 @@ main() {
     esac
   done
 
+  if [[ -z "${TOKEN}" && -n "${OHP_INSTALL_TOKEN:-}" ]]; then
+    TOKEN="${OHP_INSTALL_TOKEN}"
+  fi
+  unset OHP_INSTALL_TOKEN || true
+
   if [[ "${UPGRADE_ONLY}" -eq 1 ]]; then
     if [[ "${EUID}" -ne 0 ]]; then
       die "This installer must be run as root (e.g. via sudo bash -s -- ...). / 请使用 root 或 sudo 运行此安装脚本。"
@@ -509,7 +525,7 @@ main() {
   if curl "${CURL_ARGS[@]}" -o "${SUMS_FILE}" "${SERVER}/install/bin/sha256sums.txt" </dev/null 2>/dev/null; then
     HAS_SUMS=1
   else
-    log_warn "sha256sums.txt unavailable at ${SERVER}/install/bin/sha256sums.txt; proceeding without checksum verification."
+    die "Unable to download required checksum manifest from ${SERVER}/install/bin/sha256sums.txt; refusing to install unverified binaries."
   fi
 
   # 1. Download and install ohp-probe binary

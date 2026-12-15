@@ -1,9 +1,25 @@
-FROM node:22-slim
+# Official Docker Hub base image pinned by version + manifest digest.
+# Optional mirror: --build-arg REGISTRY_MIRROR=docker.m.daocloud.io
+ARG REGISTRY_MIRROR=docker.io
+ARG CLAUDE_CODE_VERSION=2.1.347
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG APT_MIRROR=deb.debian.org
 
-RUN apt-get update \
+FROM ${REGISTRY_MIRROR}/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+ARG CLAUDE_CODE_VERSION
+ARG NPM_REGISTRY
+ARG APT_MIRROR
+
+RUN if [ "${APT_MIRROR}" != "deb.debian.org" ]; then \
+      sed -i "s|http://deb.debian.org|http://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+    fi \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install -g @anthropic-ai/claude-code \
+    && npm install -g --registry=${NPM_REGISTRY} npm@latest \
+    && npm install -g --registry=${NPM_REGISTRY} @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && npm cache clean --force \
     && userdel -r node \
     && useradd -m -u 1000 -s /bin/bash claude \

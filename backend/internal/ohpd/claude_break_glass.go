@@ -121,6 +121,7 @@ func (s *Server) revokeBreakGlassLocked(hostID string) {
 	for cmd := range s.breakGlassCommands {
 		if hostID == "" || cmd.hostID == hostID {
 			cmd.cancel()
+			delete(s.breakGlassCommands, cmd)
 		}
 	}
 }

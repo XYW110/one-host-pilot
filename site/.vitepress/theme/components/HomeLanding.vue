@@ -22,7 +22,7 @@ const activeScenario = ref<ScenarioId>('search')
 const activeInstall = ref<InstallTab>('docker')
 
 // Live GitHub Stars (1h localStorage cache, graceful SSR/offline fallback)
-const GH_REPO = 'ZhuAndiliba/one-host-pilot'
+const GH_REPO = 'XYW110/one-host-pilot'
 const GH_STARS_CACHE_KEY = 'ohp.ghStars'
 const GH_STARS_TTL_MS = 60 * 60 * 1000
 const ghStars = ref<number | null>(null)
@@ -40,19 +40,19 @@ let heroCopyTimer: ReturnType<typeof setTimeout> | null = null
 let installCopyTimer: ReturnType<typeof setTimeout> | null = null
 
 const heroCommand =
-  'curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash'
+  'curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash'
 
 const installCommands: Record<InstallTab, { title: string; subtitle: string; code: string }> = {
   docker: {
     title: 'Docker Compose 部署（推荐）',
     subtitle: '一行脚本自动拉取镜像并启动（支持 x86 / ARM），数据统一保存在 /opt/one-host-pilot/data，3 分钟即可打开面板。',
-    code: 'curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash',
+    code: 'curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash',
   },
   source: {
     title: '源码直接运行',
     subtitle: '适合本地开发或无 Docker 环境（需要 Go 1.24+、Bun 1.1+ 与 PostgreSQL 16+），启动后可直接配置多模型直连 API。',
     code: `# 1. 克隆仓库并启动后端（自动执行 SQL 迁移）
-git clone https://github.com/ZhuAndiliba/one-host-pilot.git && cd one-host-pilot
+git clone https://github.com/XYW110/one-host-pilot.git && cd one-host-pilot
 export OHP_DATABASE_URL="postgres://ohp:your_password@127.0.0.1:5432/ohp?sslmode=disable"
 export OHP_SECRET_KEY="$(openssl rand -hex 32)" OHP_ADMIN_KEY="ohp_$(openssl rand -hex 16)"
 export OHP_LISTEN_ADDR="127.0.0.1:18090" OHP_PROBE_LISTEN_ADDR="0.0.0.0:19114"
@@ -339,7 +339,7 @@ onUnmounted(() => {
 
           <a
             class="lp-btn lp-btn-ghost"
-            href="https://github.com/ZhuAndiliba/one-host-pilot"
+            href="https://github.com/XYW110/one-host-pilot"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -391,7 +391,7 @@ onUnmounted(() => {
         <div class="lp-hero-meta" data-reveal="hero" data-reveal-delay="250">
           <a
             class="lp-meta-pill"
-            href="https://github.com/ZhuAndiliba/one-host-pilot/releases"
+            href="https://github.com/XYW110/one-host-pilot/releases"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -403,7 +403,7 @@ onUnmounted(() => {
 
           <a
             class="lp-meta-pill"
-            href="https://github.com/ZhuAndiliba/one-host-pilot"
+            href="https://github.com/XYW110/one-host-pilot"
             target="_blank"
             rel="noopener noreferrer"
           >

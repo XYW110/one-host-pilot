@@ -1,0 +1,23 @@
+OH Pilot - One-Host Pilot
+Self-built security-hardened fork published by XYW110
+
+This repository is a fork of:
+  https://github.com/ZhuAndiliba/one-host-pilot
+Original project: OH Pilot (One-Host Pilot)
+License: GNU Affero General Public License v3.0 (AGPL-3.0), see LICENSE.
+
+Modifications in this fork include security audit fixes, dependency/base-image
+updates, container hardening, pinned build inputs, a self-hosted release
+pipeline (Docker Hub + GitHub Releases + jsDelivr compatibility), and related
+documentation. The complete corresponding source code for the modified version
+is this repository at the exact release tag/source snapshot used to build the
+published images and binaries.
+
+Published artifacts (when released from this repository):
+  Docker Hub: xyw110/one-host-pilot-api, xyw110/one-host-pilot-web,
+              xyw110/one-host-pilot-claude
+  GitHub Releases: probe binaries, scripts, compose template and SHA256SUMS.txt
+  jsDelivr: https://cdn.jsdelivr.net/gh/XYW110/one-host-pilot@<tag>/...
+
+Copyright notices of the original authors are retained. This software is
+provided "AS IS", without warranty of any kind, as set forth in the AGPL-3.0.

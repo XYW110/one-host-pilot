@@ -1,6 +1,6 @@
 # One-Host Pilot (OH Pilot) Docker Compose 部署运维手册
 
-本文档说明如何以容器化方式运行 OH Pilot 4 容器控制面（`ohp-postgres` + `ohp-api` + `ohp-web` + `ohp-claude`），支持 **零克隆 GHCR 预构建镜像部署** 与 **本地源码构建部署** 两种模式。
+本文档说明如何以容器化方式运行 OH Pilot 4 容器控制面（`ohp-postgres` + `ohp-api` + `ohp-web` + `ohp-claude`），支持 **零克隆 Docker Hub 预构建镜像部署** 与 **本地源码构建部署** 两种模式。
 
 ## 1. 架构与安全边界
 
@@ -11,7 +11,7 @@
 | `ohp-web` | `one-host-pilot-web` | `${OHP_WEB_PORT:-19113}:80` | 只读根文件系统 Nginx，反代 `/api/`（含 WebSocket/SSE）与 `/install/` 至内部 `ohp-api:18090` |
 | `ohp-claude` | `one-host-pilot-claude` | 仅内部 `ohp-net:18095` | 独立非 root 官方 Claude Code 容器，绑定挂载 `./data/claude:/home/claude/.claude`（`uid 1000:1000`），**不暴露宿主机端口、不挂载 SSH 私钥、不注入数据库/管理密钥**，通过短生命周期 `X-OHP-Run-Token` 调用 `ohp-api` MCP |
 
-默认单目录持久化布局（GHCR 版与本地源码版一致）：
+默认单目录持久化布局（Docker Hub 版与本地源码版一致）：
 
 ```text
 /opt/one-host-pilot/
@@ -26,15 +26,15 @@
 - `19114` 端口仅开放 `/api/v1/health`、`POST /api/v1/probe/report` 与 `/install/*`，所有管理接口、Claude 接口、MCP 与 Web SSH 均返回 `404`。
 - `ohp-api` 容器内不挂载 `/var/run/docker.sock`、不开启特权模式；包括 Docker 宿主机在内的所有受控机统一通过只读探针（`:19114`）与主控 Ed25519 SSH 通道（宿主机地址 `host.docker.internal`）纳管。
 
-## 2. 方式一：零克隆 GHCR 预构建镜像部署（推荐）
+## 2. 方式一：零克隆 Docker Hub 预构建镜像部署（推荐）
 
 ### 一键脚本安装
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash
 ```
 
-可选参数：`--dir /opt/one-host-pilot`、`--port 19113`、`--probe-url http://203.0.113.10:19114`、`--tag latest`、`--with-local-probe`、`--no-local-probe`、`--skip-legacy-check`。脚本会自动探测服务器 IPv4（未传 `--probe-url` 时自动填入 `OHP_DEFAULT_PROBE_SERVER_URL`）、创建 `./data/{postgres,ssh,claude}` 并设置正确权限（`data/ssh` `0700`、`data/claude` `1000:1000`）、下载 `deploy/docker/docker-compose.ghcr.yml`、生成强随机 `.env`（权限 `0600`，绝不覆盖已有 `.env`）、拉取多架构（`linux/amd64` + `linux/arm64`）GHCR 镜像启动，并在 Linux + systemd 环境下询问 `[Y/n]` 是否同时安装本机只读探针（macOS / WSL / 容器等非 systemd 环境或无 TTY 时自动优雅跳过，绝不报错）；`ohp-api` 首次启动会自动在 `./data/ssh` 中生成主控 SSH 密钥，结尾输出包含访问地址、探针状态与初始密钥的完整汇总卡片。
+可选参数：`--dir /opt/one-host-pilot`、`--port 19113`、`--probe-url http://203.0.113.10:19114`、`--tag latest`、`--with-local-probe`、`--no-local-probe`、`--skip-legacy-check`。脚本会自动探测服务器 IPv4（未传 `--probe-url` 时自动填入 `OHP_DEFAULT_PROBE_SERVER_URL`）、创建 `./data/{postgres,ssh,claude}` 并设置正确权限（`data/ssh` `0700`、`data/claude` `1000:1000`）、下载 `deploy/docker/docker-compose.ghcr.yml`、生成强随机 `.env`（权限 `0600`，绝不覆盖已有 `.env`）、拉取多架构（`linux/amd64` + `linux/arm64`）Docker Hub 镜像启动，并在 Linux + systemd 环境下询问 `[Y/n]` 是否同时安装本机只读探针（macOS / WSL / 容器等非 systemd 环境或无 TTY 时自动优雅跳过，绝不报错）；`ohp-api` 首次启动会自动在 `./data/ssh` 中生成主控 SSH 密钥，结尾输出包含访问地址、探针状态与初始密钥的完整汇总卡片。
 
 ### 默认安装与运行配置速查
 
@@ -59,8 +59,8 @@ curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/dep
 ```bash
 mkdir -p /opt/one-host-pilot && cd /opt/one-host-pilot
 mkdir -p data/postgres data/ssh data/claude && chmod 700 data/ssh && chown 1000:1000 data/claude
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml -o docker-compose.yml
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/.env.docker.example -o .env
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml -o docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/.env.docker.example -o .env
 chmod 600 .env   # 编辑填入强随机 POSTGRES_PASSWORD、OHP_SECRET_KEY、OHP_ADMIN_KEY、OHP_CLAUDE_RUNNER_SECRET
 docker compose --env-file .env up -d
 ```

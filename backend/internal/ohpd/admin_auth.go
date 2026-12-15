@@ -24,6 +24,7 @@ const (
 	HeaderAdminKey            = "X-OHP-Admin-Key"
 	loginRateLimitMaxFailures = 10
 	loginRateLimitWindow      = 5 * time.Minute
+	maxTrackedLoginIPs        = 4096
 
 	adminKeyHashScheme     = "pbkdf2-sha256-v1"
 	adminKeyHashIterations = 210000
@@ -74,9 +75,38 @@ func (l *loginRateLimiter) isLimited(ip string, now time.Time) bool {
 	return len(l.pruneLocked(ip, now)) >= l.maxFailures
 }
 
+func (l *loginRateLimiter) pruneAllLocked(now time.Time) {
+	cutoff := now.Add(-l.window)
+	for ip, list := range l.failures {
+		kept := list[:0]
+		for _, ts := range list {
+			if ts.After(cutoff) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) == 0 {
+			delete(l.failures, ip)
+		} else {
+			l.failures[ip] = kept
+		}
+	}
+	// Bound memory against spoofed-IP floods: evict arbitrary entries once full.
+	for len(l.failures) >= maxTrackedLoginIPs {
+		for ip := range l.failures {
+			delete(l.failures, ip)
+			if len(l.failures) < maxTrackedLoginIPs*3/4 {
+				break
+			}
+		}
+	}
+}
+
 func (l *loginRateLimiter) recordFailure(ip string, now time.Time) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if len(l.failures) >= maxTrackedLoginIPs {
+		l.pruneAllLocked(now)
+	}
 	kept := l.pruneLocked(ip, now)
 	kept = append(kept, now)
 	l.failures[ip] = kept
@@ -324,32 +354,59 @@ func isPublicRouteWithoutAdminAuth(r *http.Request) bool {
 	}
 }
 
+func isTrustedProxyRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
 func isRequestHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+	if isTrustedProxyRequest(r) && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
 		return true
 	}
 	return false
 }
 
 func extractClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		first := strings.TrimSpace(strings.Split(xff, ",")[0])
-		if first != "" {
-			return first
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	remoteHost := strings.TrimSpace(host)
+
+	// Only trust forwarding headers when the TCP peer is a local/private reverse proxy.
+	// X-Forwarded-For may contain client-supplied entries; the right-most entry is the
+	// address observed by the trusted proxy, so never use the left-most entry for rate limiting.
+	if isTrustedProxyRequest(r) {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if candidate == "" {
+					continue
+				}
+				if h, _, splitErr := net.SplitHostPort(candidate); splitErr == nil && h != "" {
+					candidate = h
+				}
+				if ip := net.ParseIP(candidate); ip != nil {
+					return ip.String()
+				}
+			}
+		}
+		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+			if ip := net.ParseIP(realIP); ip != nil {
+				return ip.String()
+			}
 		}
 	}
-	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-		return realIP
-	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	if r.RemoteAddr != "" {
-		return strings.TrimSpace(r.RemoteAddr)
+	if remoteHost != "" {
+		return remoteHost
 	}
 	return "unknown"
 }
@@ -372,13 +429,31 @@ func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
 				}
 			}
 		}
-		if ok, _ := s.authenticateAdminRequest(r, s.now().UTC()); !ok {
+		now := s.now().UTC()
+		ip := extractClientIP(r)
+		usingKeyHeader := strings.TrimSpace(r.Header.Get(HeaderAdminKey)) != "" || strings.TrimSpace(r.Header.Get(protocol.HeaderAuthorization)) != ""
+		if usingKeyHeader && s.loginLimiter.isLimited(ip, now) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(loginRateLimitWindow.Seconds())))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"ok":      false,
+				"error":   "too_many_requests",
+				"message": "尝试过于频繁，请稍后再试",
+			})
+			return
+		}
+		if ok, _ := s.authenticateAdminRequest(r, now); !ok {
+			if usingKeyHeader {
+				s.loginLimiter.recordFailure(ip, now)
+			}
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"ok":      false,
 				"error":   "unauthorized",
 				"message": "请先输入管理密钥登录",
 			})
 			return
+		}
+		if usingKeyHeader {
+			s.loginLimiter.clear(ip)
 		}
 		next.ServeHTTP(w, r)
 	})

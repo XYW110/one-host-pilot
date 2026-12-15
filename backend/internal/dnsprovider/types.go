@@ -58,6 +58,10 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: sharedTransport,
 		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			// Do not follow provider redirects with secret-bearing API requests.
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

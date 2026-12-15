@@ -372,7 +372,16 @@ function initTerminalInstance() {
 
   const fit = new FitAddon()
   instance.loadAddon(fit)
-  instance.loadAddon(new WebLinksAddon())
+  instance.loadAddon(new WebLinksAddon((_event, uri) => {
+    try {
+      const parsed = new URL(uri)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        window.open(parsed.href, '_blank', 'noopener,noreferrer')
+      }
+    } catch {
+      // ignore malformed/untrusted terminal links
+    }
+  }))
   instance.open(terminalViewportRef.value)
 
   instance.onData((data) => {

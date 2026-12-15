@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        提交插件提案前建议先阅读 [插件开发与社区贡献指南](https://github.com/ZhuAndiliba/one-host-pilot/blob/main/CONTRIBUTING_PLUGIN.md)。
+        提交插件提案前建议先阅读 [插件开发与社区贡献指南](https://github.com/XYW110/one-host-pilot/blob/main/CONTRIBUTING_PLUGIN.md)。
         新增插件需保持 `ohp-probe` 的非 root 只读采集边界，并确保停用插件时不删除用户数据、不停止宿主机服务。
 
   - type: input

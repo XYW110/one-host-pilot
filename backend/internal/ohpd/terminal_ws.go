@@ -148,22 +148,16 @@ func (s *Server) isAllowedWSOrigin(r *http.Request) bool {
 		return true
 	}
 
-	if fwdHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fwdHost != "" {
-		if idx := strings.IndexByte(fwdHost, ','); idx >= 0 {
-			fwdHost = strings.TrimSpace(fwdHost[:idx])
-		}
-		if fwdHost != "" && strings.EqualFold(parsed.Host, fwdHost) {
-			return true
-		}
-	}
-
+	// Only same-origin against the Host header or explicitly configured origins is
+	// allowed. X-Forwarded-Host is attacker-controllable unless the reverse proxy is
+	// trusted, and wildcard origins must not enable cross-site WebSocket access.
 	normalizedOrigin := strings.TrimRight(origin, "/")
 	for _, allowed := range s.cfg.CORSAllowedOrigins {
 		allowed = strings.TrimSpace(allowed)
-		if allowed == "*" {
-			return true
+		if allowed == "" || allowed == "*" {
+			continue
 		}
-		if allowed != "" && strings.EqualFold(strings.TrimRight(allowed, "/"), normalizedOrigin) {
+		if strings.EqualFold(strings.TrimRight(allowed, "/"), normalizedOrigin) {
 			return true
 		}
 	}

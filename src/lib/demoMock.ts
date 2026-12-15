@@ -4041,7 +4041,7 @@ export async function handleDemoApiRequest<T>(
       latestTag: `v${DEMO_LATEST_MASTER_VERSION}`,
       hasUpdate,
       releaseTitle: `One-Host Pilot v${DEMO_LATEST_MASTER_VERSION}`,
-      releaseUrl: `https://github.com/zhuandiliba/one-host-pilot/releases/tag/v${DEMO_LATEST_MASTER_VERSION}`,
+      releaseUrl: `https://github.com/XYW110/one-host-pilot/releases/tag/v${DEMO_LATEST_MASTER_VERSION}`,
       releaseNotes: [
         '- 主机总览支持趋势卡片和紧凑列表，侧栏可收藏主机、按环境分组。',
         '- 用 ⌘ K / Ctrl K 跨主机搜索容器、systemd 服务、域名和证书，直接定位目标。',
@@ -4100,8 +4100,8 @@ export async function handleDemoApiRequest<T>(
       output: [
         '[demo] snapshotting rollback images: ohp-rollback/ohp-api:prev, ohp-rollback/ohp-web:prev',
         '[demo] docker compose pull ohp-api ohp-web',
-        `[+] Pulling ghcr.io/zhuandiliba/one-host-pilot-api:${targetVer} ... done`,
-        `[+] Pulling ghcr.io/zhuandiliba/one-host-pilot-web:${targetVer} ... done`,
+        `[+] Pulling xyw110/one-host-pilot-api:${targetVer} ... done`,
+        `[+] Pulling xyw110/one-host-pilot-web:${targetVer} ... done`,
         '[demo] detached apply job scheduled via systemd-run (auto-rollback armed)',
       ].join('\n'),
       manualCommand:

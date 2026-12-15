@@ -8,7 +8,7 @@ x-logging: &default-logging
 
 services:
   ohp-postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     container_name: ohp-postgres
     logging: *default-logging
     env_file:
@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   ohp-api:
-    image: ghcr.io/zhuandiliba/one-host-pilot-api:${OHP_IMAGE_TAG:-latest}
+    image: xyw110/one-host-pilot-api:${OHP_IMAGE_TAG:-latest}
     container_name: ohp-api
     logging: *default-logging
     env_file:
@@ -41,6 +41,7 @@ services:
       OHP_DATABASE_URL: ${OHP_DATABASE_URL}
       OHP_SECRET_KEY: ${OHP_SECRET_KEY}
       OHP_ADMIN_KEY: ${OHP_ADMIN_KEY:-}
+      OHP_ALLOW_NO_AUTH: ${OHP_ALLOW_NO_AUTH:-0}
       OHP_DEFAULT_PROBE_SERVER_URL: ${OHP_DEFAULT_PROBE_SERVER_URL:-}
       OHP_CORS_ORIGINS: ${OHP_CORS_ORIGINS:-http://localhost:19113,http://127.0.0.1:19113}
       OHP_CLAUDE_RUNNER_SECRET: ${OHP_CLAUDE_RUNNER_SECRET:-}
@@ -79,7 +80,7 @@ services:
     restart: unless-stopped
 
   ohp-web:
-    image: ghcr.io/zhuandiliba/one-host-pilot-web:${OHP_IMAGE_TAG:-latest}
+    image: xyw110/one-host-pilot-web:${OHP_IMAGE_TAG:-latest}
     container_name: ohp-web
     logging: *default-logging
     ports:
@@ -105,7 +106,7 @@ services:
     restart: unless-stopped
 
   ohp-claude:
-    image: ghcr.io/zhuandiliba/one-host-pilot-claude:${OHP_IMAGE_TAG:-latest}
+    image: xyw110/one-host-pilot-claude:${OHP_IMAGE_TAG:-latest}
     container_name: ohp-claude
     logging: *default-logging
     mem_limit: ${OHP_CLAUDE_MEM_LIMIT:-768m}

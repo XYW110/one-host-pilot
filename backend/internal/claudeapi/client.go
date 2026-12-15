@@ -28,12 +28,55 @@ const (
 // sharedTransport bounds outbound connection pools across Anthropic/relay calls
 // without setting ResponseHeaderTimeout so slow extended-thinking or proxy
 // responses are governed strictly by the caller's context/timeout.
+func isBlockedMetadataHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	switch h {
+	case "metadata.google.internal", "metadata.goog", "instance-data", "metadata":
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(h, "[]"))
+	if ip == nil {
+		return false
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] == 100 && ip4[2] == 100 && ip4[3] == 200 {
+		return true
+	}
+	return false
+}
+
+func sameOriginURL(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
 var sharedTransport = &http.Transport{
 	Proxy: http.ProxyFromEnvironment,
-	DialContext: (&net.Dialer{
-		Timeout:   15 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}).DialContext,
+	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if isBlockedMetadataHost(host) {
+			return nil, fmt.Errorf("claudeapi: blocked metadata/link-local upstream host")
+		}
+		conn, err := (&net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok && isBlockedMetadataHost(tcpAddr.IP.String()) {
+			_ = conn.Close()
+			return nil, fmt.Errorf("claudeapi: blocked metadata/link-local upstream address")
+		}
+		return conn, nil
+	},
 	ForceAttemptHTTP2:   true,
 	MaxIdleConns:        32,
 	MaxIdleConnsPerHost: 8,
@@ -67,6 +110,12 @@ func parseValidatedBaseURL(baseURL string) (*url.URL, error) {
 	}
 	if u.Host == "" || u.Hostname() == "" {
 		return nil, fmt.Errorf("%w: base URL must include a non-empty host", ErrInvalidConfig)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: base URL must not embed credentials", ErrInvalidConfig)
+	}
+	if isBlockedMetadataHost(u.Hostname()) {
+		return nil, fmt.Errorf("%w: base URL host is not allowed", ErrInvalidConfig)
 	}
 
 	u.Scheme = scheme
@@ -250,6 +299,15 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{
 			Transport: sharedTransport,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 3 {
+					return fmt.Errorf("claudeapi: too many redirects")
+				}
+				if len(via) > 0 && !sameOriginURL(req.URL, via[0].URL) {
+					return fmt.Errorf("claudeapi: cross-origin redirect blocked")
+				}
+				return nil
+			},
 		}
 	}
 

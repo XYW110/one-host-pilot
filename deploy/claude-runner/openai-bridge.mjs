@@ -1,6 +1,47 @@
 import crypto from 'node:crypto';
 
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
+const MAX_UPSTREAM_JSON_BYTES = 8 * 1024 * 1024;
+const MAX_SSE_LINE_BYTES = 2 * 1024 * 1024;
+const MAX_SSE_TOTAL_BYTES = 32 * 1024 * 1024;
+const UPSTREAM_HEADERS_TIMEOUT_MS = 120_000;
+
+function isBlockedUpstreamHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const blockedHosts = new Set([
+    '169.254.169.254', '169.254.170.2', '100.100.100.200', '0.0.0.0',
+    'metadata.google.internal', 'metadata.goog', 'instance-data', 'metadata',
+  ]);
+  return blockedHosts.has(host) || /^169\.254\./.test(host) || /^fe[89ab][0-9a-f]:/i.test(host);
+}
+
+async function readBoundedText(resp, maxBytes) {
+  if (!resp) return '';
+  const reader = resp.body?.getReader?.();
+  if (!reader) {
+    const text = await resp.text();
+    return text.slice(0, maxBytes);
+  }
+  const decoder = new TextDecoder('utf-8');
+  let out = '';
+  let received = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (received > maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      out += decoder.decode(value, { stream: true });
+    }
+    out += decoder.decode();
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+  return out.slice(0, maxBytes);
+}
 
 export function normalizeOpenAIChatURL(baseUrl) {
   const raw = String(baseUrl ?? '').trim();
@@ -16,6 +57,12 @@ export function normalizeOpenAIChatURL(baseUrl) {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('upstream base URL must use http or https');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('upstream base URL must not embed credentials');
+  }
+  if (isBlockedUpstreamHost(parsed.hostname)) {
+    throw new Error('upstream base URL host is blocked');
   }
 
   let cleanPath = parsed.pathname.replace(/\/+$/, '');
@@ -612,17 +659,29 @@ export async function handleOpenAIBridgeMessages(anthReq, bridgeCfg, req, res) {
       headers,
       body: JSON.stringify(openaiBody),
       signal: abortController.signal,
+      redirect: 'error',
     });
+  }
+
+  async function doUpstreamFetchWithTimeout(opts) {
+    let timer = null;
+    try {
+      timer = setTimeout(() => abortController.abort(), UPSTREAM_HEADERS_TIMEOUT_MS);
+      if (typeof timer.unref === 'function') timer.unref();
+      return await doUpstreamFetch(opts);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   try {
     let includeStreamOptions = Boolean(anthReq?.stream);
     let includeReasoningEffort = true;
-    let upstreamRes = await doUpstreamFetch({ includeStreamOptions, includeReasoningEffort });
+    let upstreamRes = await doUpstreamFetchWithTimeout({ includeStreamOptions, includeReasoningEffort });
 
     // Retry cleanly if upstream rejects optional stream_options or reasoning_effort with HTTP 400.
     for (let retry = 0; retry < 2 && upstreamRes.status === 400; retry++) {
-      const errText = await upstreamRes.text();
+      const errText = await readBoundedText(upstreamRes, MAX_ERROR_BODY_BYTES);
       let changed = false;
       if (includeStreamOptions && /stream_options/i.test(errText)) {
         includeStreamOptions = false;
@@ -636,11 +695,11 @@ export async function handleOpenAIBridgeMessages(anthReq, bridgeCfg, req, res) {
         writeAnthropicError(res, 400, extractUpstreamErrorMessage(errText, 400, secrets));
         return;
       }
-      upstreamRes = await doUpstreamFetch({ includeStreamOptions, includeReasoningEffort });
+      upstreamRes = await doUpstreamFetchWithTimeout({ includeStreamOptions, includeReasoningEffort });
     }
 
     if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text().catch(() => '');
+      const errText = await readBoundedText(upstreamRes, MAX_ERROR_BODY_BYTES).catch(() => '');
       writeAnthropicError(
         res,
         upstreamRes.status,
@@ -651,7 +710,7 @@ export async function handleOpenAIBridgeMessages(anthReq, bridgeCfg, req, res) {
 
     // Non-streaming JSON response
     if (!anthReq?.stream) {
-      const rawJson = await upstreamRes.text();
+      const rawJson = await readBoundedText(upstreamRes, MAX_UPSTREAM_JSON_BYTES);
       let openaiResp;
       try {
         openaiResp = JSON.parse(rawJson);
@@ -842,10 +901,18 @@ export async function handleOpenAIBridgeMessages(anthReq, bridgeCfg, req, res) {
     let sseBuf = '';
 
     if (reader) {
+      let totalBytes = 0;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        totalBytes += value?.length || 0;
+        if (totalBytes > MAX_SSE_TOTAL_BYTES) {
+          throw new Error('upstream SSE response exceeded size limit');
+        }
         sseBuf += decoder.decode(value, { stream: true });
+        if (sseBuf.length > MAX_SSE_LINE_BYTES && sseBuf.indexOf('\n') === -1) {
+          throw new Error('upstream SSE line exceeded size limit');
+        }
 
         let nlIdx;
         while ((nlIdx = sseBuf.indexOf('\n')) !== -1) {

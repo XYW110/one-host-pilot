@@ -218,6 +218,10 @@ func NewClient(panelURL, apiKey string, skipTLSVerify bool, timeout time.Duratio
 			Jar:       jar,
 			Transport: tr,
 			Timeout:   timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				// Never forward panel credentials (request_token) to redirect targets.
+				return http.ErrUseLastResponse
+			},
 		},
 		now: time.Now,
 	}, nil

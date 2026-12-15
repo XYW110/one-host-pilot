@@ -733,7 +733,11 @@ func (s *Server) handleSystemSelfUpgrade(w http.ResponseWriter, r *http.Request)
 	// Resolve effective targetTag if omitted (use cached latest release version if available).
 	if targetTag == "" {
 		rel := s.fetchLatestRelease(r.Context(), false)
-		targetTag = rel.LatestVersion
+		targetTag = strings.TrimPrefix(strings.TrimSpace(rel.LatestVersion), "v")
+		if targetTag == "" || !imageTagRe.MatchString(targetTag) {
+			writeError(w, http.StatusBadRequest, "无法解析有效的发布版本标签，已拒绝自动升级。")
+			return
+		}
 	}
 
 	sudo := sudoPrefix(target.SSHTarget.SSHUser)

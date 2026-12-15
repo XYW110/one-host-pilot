@@ -24,6 +24,16 @@ const router = useRouter()
 const { isLooseleaf } = useThemeStore()
 const updateStore = useUpdateStore()
 
+function safeReleaseUrl(raw?: string | null): string {
+  if (!raw) return ''
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'https:' ? u.href : ''
+  } catch {
+    return ''
+  }
+}
+
 const copiedKey = ref<string | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -163,8 +173,8 @@ function handleProbeOpenChange(nextOpen: boolean) {
         </div>
 
         <a
-          v-if="info?.releaseUrl"
-          :href="info.releaseUrl"
+          v-if="safeReleaseUrl(info?.releaseUrl)"
+          :href="safeReleaseUrl(info?.releaseUrl)"
           target="_blank"
           rel="noopener noreferrer"
           class="inline-flex items-center gap-1 text-[11.5px] font-medium text-ink-2 underline-offset-2 hover:text-ink hover:underline"

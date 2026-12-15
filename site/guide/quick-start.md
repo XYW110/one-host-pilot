@@ -20,13 +20,13 @@
 
 ```bash
 # 最简执行（默认安装到 /opt/one-host-pilot，Web 面板端口 19113，探针端口 19114）
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash
 ```
 
 实际部署到公网服务器时，建议顺手通过 `--probe-url` 指定主控公网 IP（或探针域名），后续添加主机时会自动预填正确地址：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash -s -- \
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash -s -- \
   --dir /opt/one-host-pilot \
   --port 19113 \
   --probe-url http://203.0.113.10:19114 \
@@ -88,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/dep
 | `--dir <path>` | `/opt/one-host-pilot` | 存放 `docker-compose.yml`、`.env` 与 `data/` 的安装目录 |
 | `--port <port>` | `19113` | Web 面板宿主机监听端口 |
 | `--probe-url <url>` | 自动探测 IPv4（回退 `http://your-master-ip:19114`） | 面板生成探针命令时默认预填的上报地址 |
-| `--tag <image-tag>` | `latest` | GHCR 预构建镜像标签 |
+| `--tag <image-tag>` | `latest` | Docker Hub 预构建镜像标签 |
 | `--with-local-probe` | 交互询问 | Linux + systemd 环境下直接安装本机只读探针，不再提示 `[Y/n]` |
 | `--no-local-probe` | 交互询问 | 跳过本机只读探针安装，不再提示 `[Y/n]` |
 | `--dry-run` | 关闭 | 仅生成目录、配置并执行 `docker compose config` 校验，不执行 `pull` / `up` |
@@ -111,9 +111,9 @@ curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/dep
 
 ```text
 ==> [1/5] 准备安装目录与数据目录: /opt/one-host-pilot
-==> [2/5] 获取 docker-compose.yml（GHCR 预构建镜像版）
+==> [2/5] 获取 docker-compose.yml（Docker Hub 预构建镜像版）
 ==> [3/5] 生成随机安全密钥并写入 /opt/one-host-pilot/.env（权限 0600）
-==> [4/5] 拉取 GHCR 镜像并启动 4 容器控制面
+==> [4/5] 拉取 Docker Hub 镜像并启动 4 容器控制面
 ==> [5/5] 等待控制面就绪并按需安装本机只读探针
 
 ==================================================================
@@ -145,10 +145,10 @@ curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/dep
 按下面 3 步手工创建目录、准备密钥并启动：
 
 ```bash
-# 1. 创建安装与数据目录（设置 SSH 0700 及 ohp-claude uid=1000 属主）并下载 GHCR 编排文件
+# 1. 创建安装与数据目录（设置 SSH 0700 及 ohp-claude uid=1000 属主）并下载 Docker Hub 编排文件
 mkdir -p /opt/one-host-pilot && cd /opt/one-host-pilot
 mkdir -p data/postgres data/ssh data/claude && chmod 700 data/ssh && chown 1000:1000 data/claude
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml -o docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml -o docker-compose.yml
 
 # 2. 生成随机密钥（复制输出填入下面的 .env）
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
@@ -245,10 +245,10 @@ cd /opt/one-host-pilot && docker compose --env-file .env ps
 
 ```text
 NAME           IMAGE                                                  STATUS
-ohp-api        ghcr.io/zhuandiliba/one-host-pilot-api:latest          Up 42 seconds (healthy)
-ohp-claude     ghcr.io/zhuandiliba/one-host-pilot-claude:latest       Up 48 seconds (healthy)
+ohp-api        xyw110/one-host-pilot-api:latest          Up 42 seconds (healthy)
+ohp-claude     xyw110/one-host-pilot-claude:latest       Up 48 seconds (healthy)
 ohp-postgres   postgres:18-alpine                                     Up 52 seconds (healthy)
-ohp-web        ghcr.io/zhuandiliba/one-host-pilot-web:latest          Up 38 seconds (healthy)
+ohp-web        xyw110/one-host-pilot-web:latest          Up 38 seconds (healthy)
 ```
 
 ```bash

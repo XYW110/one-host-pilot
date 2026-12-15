@@ -95,7 +95,7 @@ probe.example.com {
 | `OHP_METRIC_PRUNE_INTERVAL` | `1h` | 后台分批清理过期历史采样的执行周期（支持 Go 时长如 `30m` / `1h`，也可用 `OHP_METRIC_PRUNE_INTERVAL_SEC` 指定秒数） |
 | `OHP_CLAUDE_MEM_LIMIT` | `768m` | `ohp-claude` 容器内存上限，防止 AI CLI 峰值占用影响同机服务与数据库 |
 | `OHP_CLAUDE_NODE_OPTIONS` | `--max-old-space-size=384` | 传递给 `ohp-claude` 容器内 Node.js 的堆上限参数 |
-| `OHP_IMAGE_TAG` | `latest` | GHCR 预构建镜像标签（`docker-compose.ghcr.yml` 使用） |
+| `OHP_IMAGE_TAG` | `latest` | Docker Hub 预构建镜像标签（`docker-compose.ghcr.yml` 使用） |
 
 ::: details 查看全部环境变量与默认值（自动生成密钥 / 进阶阈值）
 

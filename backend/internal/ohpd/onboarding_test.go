@@ -423,6 +423,7 @@ func TestOnboarding_ClaudeRunnerCheckAndProbeOnlyIsolation(t *testing.T) {
 	const adminKey = "ohp_IsoTestKey_99999"
 	srv, _ := newOnboardingTestServer(t, adminKey, "http://203.0.113.10:19114")
 	srv.cfg.ClaudeRunnerURL = runnerSrv.URL
+	srv.cfg.ClaudeRunnerSecret = "test-runner-secret"
 
 	// 1. Main API sees checks.claudeRunner = true.
 	stRec := doReqWithCookie(t, srv, http.MethodGet, "/api/v1/onboarding/status", nil, map[string]string{HeaderAdminKey: adminKey})

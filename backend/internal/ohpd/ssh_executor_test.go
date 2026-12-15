@@ -236,13 +236,14 @@ func TestSSHConnectivityTestAndRemoteProbeInstallWithTokenRedaction(t *testing.T
 		if strings.Contains(remoteCmd, "mktemp /tmp/ohp-install.XXXXXX.sh") {
 			capturedStdin = append([]byte(nil), stdin...)
 			capturedRemoteCmd = remoteCmd
-			// Simulate noisy output accidentally echoing the --token value to verify redaction!
-			idx := strings.Index(remoteCmd, "--token '")
+			// Simulate noisy output accidentally echoing the embedded token to verify redaction.
 			leaked := ""
-			if idx >= 0 {
-				rest := remoteCmd[idx+len("--token '"):]
-				if end := strings.IndexByte(rest, '\''); end > 0 {
-					leaked = rest[:end]
+			if nl := strings.IndexByte(string(stdin), '\n'); nl > 0 {
+				first := string(stdin[:nl])
+				if rest, ok := strings.CutPrefix(first, "OHP_INSTALL_TOKEN='"); ok {
+					if end := strings.IndexByte(rest, '\''); end > 0 {
+						leaked = rest[:end]
+					}
 				}
 			}
 			return []byte("OHP install complete. debug_echo=" + leaked + "\n"), nil
@@ -294,8 +295,11 @@ func TestSSHConnectivityTestAndRemoteProbeInstallWithTokenRedaction(t *testing.T
 	if !instResp.OK || instResp.CredentialID == "" || instResp.ServerURL != "http://203.0.113.10:19114" {
 		t.Fatalf("unexpected remote-install resp: %+v", instResp)
 	}
-	if string(capturedStdin) != scriptBody {
-		t.Fatalf("expected install-probe.sh piped via stdin, got %q", string(capturedStdin))
+	if !strings.HasSuffix(string(capturedStdin), string(scriptBody)) || !strings.HasPrefix(string(capturedStdin), "OHP_INSTALL_TOKEN='") {
+		t.Fatalf("expected install-probe.sh piped via stdin with token on first line, got %q", string(capturedStdin))
+	}
+	if strings.Contains(capturedRemoteCmd, "--token") || strings.Contains(capturedRemoteCmd, "OHP_INSTALL_TOKEN") {
+		t.Fatalf("SECURITY VIOLATION: probe token must not appear in remote command argv: %q", capturedRemoteCmd)
 	}
 	if strings.Contains(capturedRemoteCmd, "sudo -n bash") {
 		t.Fatalf("expected root user NOT to prefix sudo -n, got %q", capturedRemoteCmd)
@@ -308,9 +312,12 @@ func TestSSHConnectivityTestAndRemoteProbeInstallWithTokenRedaction(t *testing.T
 	if !strings.Contains(instResp.Output, "debug_echo=[REDACTED]") {
 		t.Fatalf("expected token to be redacted in output, got %q", instResp.Output)
 	}
-	idx := strings.Index(capturedRemoteCmd, "--token '")
-	rawToken := capturedRemoteCmd[idx+len("--token '"):]
-	rawToken = rawToken[:strings.IndexByte(rawToken, '\'')]
+	nl := strings.IndexByte(string(capturedStdin), '\n')
+	if nl <= 0 {
+		t.Fatalf("missing embedded token line in stdin")
+	}
+	firstLine := string(capturedStdin[:nl])
+	rawToken := strings.TrimSuffix(strings.TrimPrefix(firstLine, "OHP_INSTALL_TOKEN='"), "'")
 	if rawToken == "" || strings.Contains(instRec.Body.String(), rawToken) {
 		t.Fatalf("SECURITY VIOLATION: raw probe token leaked in remote-install response!")
 	}

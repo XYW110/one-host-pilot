@@ -41,7 +41,7 @@ defineEmits<{ reset: [] }>()
     <a href="../" aria-label="返回文档" title="返回文档" class="demo-action gap-1 rounded-md px-1.5 text-ink-2">
       <BookOpen :size="15" /><span class="hidden md:inline">返回文档</span>
     </a>
-    <a href="https://github.com/zhuandiliba/one-host-pilot" target="_blank" rel="noopener noreferrer" class="demo-action gap-1 rounded-md px-1.5 text-ink-2 max-lg:hidden!">
+    <a href="https://github.com/XYW110/one-host-pilot" target="_blank" rel="noopener noreferrer" class="demo-action gap-1 rounded-md px-1.5 text-ink-2 max-lg:hidden!">
       GitHub <ExternalLink :size="13" />
     </a>
   </div>

@@ -19,7 +19,7 @@
 ### 第 1 步：克隆仓库并准备数据库与 SSH 密钥
 
 ```bash
-git clone https://github.com/ZhuAndiliba/one-host-pilot.git
+git clone https://github.com/XYW110/one-host-pilot.git
 cd one-host-pilot
 
 # 1. 创建 PostgreSQL 用户与数据库（请替换密码）

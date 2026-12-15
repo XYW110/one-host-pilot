@@ -29,11 +29,11 @@ async function checkStatus(): Promise<boolean> {
     error.value = null
     return !res.authEnabled || res.authenticated
   } catch (err) {
-    // 若控制面暂不可达，仍允许进入壳体展示标准离线/错误提示，不误锁死
-    authEnabled.value = false
+    // Fail closed: if control-plane auth status cannot be verified, do NOT grant shell access.
+    authEnabled.value = true
     authenticated.value = false
     error.value = err instanceof Error ? err.message : '无法检查控制面鉴权状态'
-    return true
+    return false
   } finally {
     checked.value = true
     loading.value = false

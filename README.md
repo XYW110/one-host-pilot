@@ -12,10 +12,19 @@
 
 在一个界面里完成多机监控、浏览器 Web SSH、Docker Compose 在线编辑与回滚、多来源站点（本机 Nginx + 1Panel OpenResty）、systemd / UFW 与宝塔 / 1Panel 面板管理、多账号 Cloudflare / 阿里云 / 腾讯云 DNS / DNSPod 解析、多 CA 自动证书签发与多目标安全下发，以及支持审批确认的多模型 AI 运维助手。
 
-- **官方文档与官网**：[https://zhuandiliba.github.io/one-host-pilot/](https://zhuandiliba.github.io/one-host-pilot/)
-- **在线互动 Demo（免部署体验）**：[https://zhuandiliba.github.io/one-host-pilot/demo/](https://zhuandiliba.github.io/one-host-pilot/demo/)
-- **快速开始指南**：[https://zhuandiliba.github.io/one-host-pilot/guide/quick-start.html](https://zhuandiliba.github.io/one-host-pilot/guide/quick-start.html)
-- **开源协议**：采用 [GNU AGPL-3.0](./LICENSE) 开源协议，如需闭源商业集成可联系获取商业授权（详见文末 [开源协议与商业授权](#开源协议与商业授权)）。
+> ## 自建安全加固版（XYW110 fork）
+>
+> - **安全审计与修复记录**：[docs/security/SECURITY_AUDIT_REPORT.md](./docs/security/SECURITY_AUDIT_REPORT.md)（含 4 份原始审计报告、修复台账、残余风险、镜像扫描与外联抓包结果）。
+> - **自建镜像（Docker Hub，公开）**：`xyw110/one-host-pilot-api`、`xyw110/one-host-pilot-web`、`xyw110/one-host-pilot-claude`；由本仓库 GitHub Actions 构建多架构镜像并附带 SBOM/Provenance。
+> - **脚本与探针分发**：GitHub Release 附带探针二进制、脚本、compose 模板与 `SHA256SUMS.txt`；也可通过 jsDelivr 获取脚本，例如：
+>   `curl -fsSL https://cdn.jsdelivr.net/gh/XYW110/one-host-pilot@main/deploy/bootstrap.sh | bash`
+> - **本地自编译**：`./deploy/build-images.sh [tag]`（Windows：`.\deploy\build-images.ps1 -Tag audit`）；基础镜像固定官方版本 + manifest digest，国内可设置 `REGISTRY_MIRROR=docker.m.daocloud.io`（或参考 [deploy/docker/daemon.json.example](./deploy/docker/daemon.json.example) 配置 Docker 镜像加速）。
+> - **合规说明**：本分支依据 AGPL-3.0 分发，对应源码即本仓库（见 [NOTICE](./NOTICE)），保留原作者版权声明；本分支不另行提供商业授权。
+
+- **官方文档与官网**：[https://xyw110.github.io/one-host-pilot/](https://xyw110.github.io/one-host-pilot/)
+- **在线互动 Demo（免部署体验）**：[https://xyw110.github.io/one-host-pilot/demo/](https://xyw110.github.io/one-host-pilot/demo/)
+- **快速开始指南**：[https://xyw110.github.io/one-host-pilot/guide/quick-start.html](https://xyw110.github.io/one-host-pilot/guide/quick-start.html)
+- **开源协议**：采用 [GNU AGPL-3.0](./LICENSE) 开源协议；本自建分支不另行提供商业授权，完整对应源码即本仓库（详见 [NOTICE](./NOTICE) 与文末开源协议说明）。
 
 ---
 
@@ -51,10 +60,10 @@
 **一键引导脚本：**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash
 ```
 
-脚本会自动探测服务器 IPv4 地址、创建单目录数据布局（`./data/{postgres,ssh,claude}` 并设好权限）、下载 `docker-compose.yml`、以 `0600` 权限生成随机 `.env`（已有 `.env` 不会覆盖；检测到旧版 Docker 命名卷且 `./data/postgres` 为空时会自动停机保护并给出迁移提示），拉取 GHCR 预构建镜像启动 4 个容器，并在 Linux + systemd 环境下询问是否顺手安装本机只读探针（支持 `--dir`、`--port`、`--probe-url`、`--tag`、`--with-local-probe`、`--no-local-probe`、`--skip-legacy-check` 参数；macOS / WSL / 非 systemd 环境自动优雅跳过）；首次启动时 `ohp-api` 会自动在 `./data/ssh` 生成主控专用 Ed25519 SSH 密钥，并在结尾输出包含访问地址、探针状态与初始密钥的完整汇总卡片。
+脚本会自动探测服务器 IPv4 地址、创建单目录数据布局（`./data/{postgres,ssh,claude}` 并设好权限）、下载 `docker-compose.yml`、以 `0600` 权限生成随机 `.env`（已有 `.env` 不会覆盖；检测到旧版 Docker 命名卷且 `./data/postgres` 为空时会自动停机保护并给出迁移提示），拉取 Docker Hub 预构建镜像启动 4 个容器，并在 Linux + systemd 环境下询问是否顺手安装本机只读探针（支持 `--dir`、`--port`、`--probe-url`、`--tag`、`--with-local-probe`、`--no-local-probe`、`--skip-legacy-check` 参数；macOS / WSL / 非 systemd 环境自动优雅跳过）；首次启动时 `ohp-api` 会自动在 `./data/ssh` 生成主控专用 Ed25519 SSH 密钥，并在结尾输出包含访问地址、探针状态与初始密钥的完整汇总卡片。
 
 **默认安装与运行配置速查（无需翻脚本，一目了然）：**
 
@@ -70,13 +79,13 @@ curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/dep
 | **默认探针上报地址** | 自动探测公网/本机 IPv4（回退 `http://your-master-ip:19114`） | `OHP_DEFAULT_PROBE_SERVER_URL`，可用 `--probe-url` 预设，也可在首次引导页或面板设置中覆盖 |
 | **本机只读探针** | Linux + systemd 交互询问 `[Y/n]` | 可传 `--with-local-probe` / `--no-local-probe` 免交互；macOS / WSL / 非 systemd 环境自动跳过 |
 
-**或手动 3 步使用 GHCR 镜像启动：**
+**或手动 3 步使用 Docker Hub 镜像启动：**
 
 ```bash
 mkdir -p /opt/one-host-pilot && cd /opt/one-host-pilot
 mkdir -p data/postgres data/ssh data/claude && chmod 700 data/ssh && chown 1000:1000 data/claude
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml -o docker-compose.yml
-curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/.env.docker.example -o .env && chmod 600 .env
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml -o docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/.env.docker.example -o .env && chmod 600 .env
 # 编辑 .env 填入随机密钥与访问地址后启动：
 docker compose --env-file .env pull && docker compose --env-file .env up -d
 ```
@@ -113,7 +122,7 @@ OHP_CLAUDE_RUNNER_SECRET=replace_with_64_hex_chars_runner_secret
 
 ```bash
 # 1. 克隆仓库并准备主控 SSH 密钥
-git clone https://github.com/ZhuAndiliba/one-host-pilot.git && cd one-host-pilot
+git clone https://github.com/XYW110/one-host-pilot.git && cd one-host-pilot
 mkdir -p ~/.ohp/ssh && chmod 700 ~/.ohp/ssh
 ssh-keygen -t ed25519 -N "" -C "ohp-master" -f ~/.ohp/ssh/ohp_ed25519
 touch ~/.ohp/ssh/known_hosts && chmod 600 ~/.ohp/ssh/known_hosts
@@ -143,7 +152,7 @@ bun install && bun run dev
    - **第 4 步**：确认就绪总览，点击完成即可进入主控制台。
 2. **后续维护与重访引导**：初始化完成后，随时可在 **「插件与设置 → 系统设置」**（4 分组侧栏：`常规与外观` / `安全与凭据` / `Claude AI 与权限` / `版本与系统`）修改默认探针上报地址、轮换管理密钥、调整 AI 权限矩阵，或点击 **「重新打开初始化引导」**（`/onboarding?revisit=1`）。若忘记自定义数据库管理密钥，可在 `.env` 临时设置 `OHP_FORCE_ENV_ADMIN_KEY=true` 并重启 `ohp-api` 回退至 `.env` 密钥恢复登录。
 
-详细配置、HTTPS 反代与常见排错请查看 [快速安装与首次登录](https://zhuandiliba.github.io/one-host-pilot/guide/quick-start.html) 与 [常见问题（FAQ）](https://zhuandiliba.github.io/one-host-pilot/guide/faq.html)。
+详细配置、HTTPS 反代与常见排错请查看 [快速安装与首次登录](https://xyw110.github.io/one-host-pilot/guide/quick-start.html) 与 [常见问题（FAQ）](https://xyw110.github.io/one-host-pilot/guide/faq.html)。
 
 ---
 
@@ -180,9 +189,9 @@ AI 调用工具执行的只读命令会实时显示在右下角悬浮终端（Pi
 | 容器 | 镜像 | 宿主机端口 | 持久化目录 | 职责 |
 | :--- | :--- | :--- | :--- | :--- |
 | `ohp-postgres` | `postgres:18-alpine` | **无**（仅 `ohp-net:5432`） | `./data/postgres` | 存储主机状态、AES-256-GCM 加密凭据与操作记录 |
-| `ohp-api` | `ghcr.io/zhuandiliba/one-host-pilot-api:latest` | `127.0.0.1:18090`<br>`0.0.0.0:19114` | `./data/ssh`（`0700`） | Go 控制面服务；`:19114` 仅开放探针上报与安装脚本分发 |
-| `ohp-web` | `ghcr.io/zhuandiliba/one-host-pilot-web:latest` | `${OHP_WEB_PORT:-19113}:80` | 无（只读根文件系统） | Nginx 静态前端与 `/api` 反代（支持 WebSocket 与 SSE） |
-| `ohp-claude` | `ghcr.io/zhuandiliba/one-host-pilot-claude:latest` | **无**（仅 `ohp-net:18095`） | `./data/claude`（`1000:1000`） | 独立非 root `@anthropic-ai/claude-code` 运行容器，无 SSH/DB 密钥 |
+| `ohp-api` | `xyw110/one-host-pilot-api:latest` | `127.0.0.1:18090`<br>`0.0.0.0:19114` | `./data/ssh`（`0700`） | Go 控制面服务；`:19114` 仅开放探针上报与安装脚本分发 |
+| `ohp-web` | `xyw110/one-host-pilot-web:latest` | `${OHP_WEB_PORT:-19113}:80` | 无（只读根文件系统） | Nginx 静态前端与 `/api` 反代（支持 WebSocket 与 SSE） |
+| `ohp-claude` | `xyw110/one-host-pilot-claude:latest` | **无**（仅 `ohp-net:18095`） | `./data/claude`（`1000:1000`） | 独立非 root `@anthropic-ai/claude-code` 运行容器，无 SSH/DB 密钥 |
 
 ---
 
@@ -203,7 +212,7 @@ cd site && bun install && bun run dev
 
 ## 后续规划（Roadmap）
 
-欢迎在 [Issues](https://github.com/ZhuAndiliba/one-host-pilot/issues) 投票、补充场景或直接认领 PR：
+欢迎在 [Issues](https://github.com/XYW110/one-host-pilot/issues) 投票、补充场景或直接认领 PR：
 
 - [ ] **多渠道告警通知**：支持 Telegram、飞书、钉钉、企业微信、自定义 Webhook 与 SMTP 邮件推送，覆盖主机断联、CPU/内存/磁盘阈值、容器异常退出、站点不可达以及证书/域名临期提醒，支持静默期、防抖与恢复通知。
 - [ ] **SSL 证书自动申请与续签**：内置 ACME（Let's Encrypt / ZeroSSL）证书签发与自动续签，直接联动已绑定的 Cloudflare / 阿里云 / 腾讯云 DNS / DNSPod 账号完成 DNS-01 验证，支持通配符证书并一键部署、自动重载至多台主机的 Nginx / 1Panel / 宝塔站点。
@@ -216,10 +225,10 @@ cd site && bun install && bun run dev
 
 ## 文档与贡献指南
 
-- **5 分钟上手**：[快速安装与首次登录](https://zhuandiliba.github.io/one-host-pilot/guide/quick-start.html) / [接入第一台服务器](https://zhuandiliba.github.io/one-host-pilot/guide/onboarding-hosts.html) / [面板日常运维](https://zhuandiliba.github.io/one-host-pilot/guide/host-operations.html)
-- **按需配置功能**：[配置 AI 运维助手](https://zhuandiliba.github.io/one-host-pilot/guide/claude-ai.html) / [配置域名 DNS 与服务监测](https://zhuandiliba.github.io/one-host-pilot/guide/services-and-domains.html) / [接入宝塔 / 1Panel 面板](https://zhuandiliba.github.io/one-host-pilot/guide/panel-bridges.html)
-- **生产运维与排错**：[HTTPS 反向代理与环境变量](https://zhuandiliba.github.io/one-host-pilot/guide/docker-architecture.html) / [升级、备份与迁移](https://zhuandiliba.github.io/one-host-pilot/guide/security-and-troubleshooting.html) / [常见问题（FAQ）](https://zhuandiliba.github.io/one-host-pilot/guide/faq.html)
-- **架构与进阶开发**：[工作原理与安全架构](https://zhuandiliba.github.io/one-host-pilot/guide/introduction.html) / [源码运行与外部 MCP 接入](https://zhuandiliba.github.io/one-host-pilot/guide/development-and-mcp.html)
+- **5 分钟上手**：[快速安装与首次登录](https://xyw110.github.io/one-host-pilot/guide/quick-start.html) / [接入第一台服务器](https://xyw110.github.io/one-host-pilot/guide/onboarding-hosts.html) / [面板日常运维](https://xyw110.github.io/one-host-pilot/guide/host-operations.html)
+- **按需配置功能**：[配置 AI 运维助手](https://xyw110.github.io/one-host-pilot/guide/claude-ai.html) / [配置域名 DNS 与服务监测](https://xyw110.github.io/one-host-pilot/guide/services-and-domains.html) / [接入宝塔 / 1Panel 面板](https://xyw110.github.io/one-host-pilot/guide/panel-bridges.html)
+- **生产运维与排错**：[HTTPS 反向代理与环境变量](https://xyw110.github.io/one-host-pilot/guide/docker-architecture.html) / [升级、备份与迁移](https://xyw110.github.io/one-host-pilot/guide/security-and-troubleshooting.html) / [常见问题（FAQ）](https://xyw110.github.io/one-host-pilot/guide/faq.html)
+- **架构与进阶开发**：[工作原理与安全架构](https://xyw110.github.io/one-host-pilot/guide/introduction.html) / [源码运行与外部 MCP 接入](https://xyw110.github.io/one-host-pilot/guide/development-and-mcp.html)
 - 参与贡献：[贡献指南 (CONTRIBUTING.md)](./CONTRIBUTING.md) / [插件开发指南 (CONTRIBUTING_PLUGIN.md)](./CONTRIBUTING_PLUGIN.md)
 
 ---
@@ -235,6 +244,6 @@ cd site && bun install && bun run dev
 本项目（**One-Host Pilot / OH Pilot**）采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)** 开源协议：
 
 - **自由使用与部署**：个人、团队及企业均可在遵守 GNU AGPL-3.0 条款的前提下免费下载、部署、运行、修改与分发本软件。
-- **网络服务与衍生作品开源义务**：如果你对本软件进行了修改，并通过网络对外提供服务（如 SaaS、托管面板或面向第三方客户的二开运维平台）或对外分发衍生作品，须依据相同的 **GNU AGPL-3.0** 协议完整公开修改后的源代码，并保留原始版权声明与项目出处（`https://github.com/ZhuAndiliba/one-host-pilot`）。
+- **网络服务与衍生作品开源义务**：如果你对本软件进行了修改，并通过网络对外提供服务（如 SaaS、托管面板或面向第三方客户的二开运维平台）或对外分发衍生作品，须依据相同的 **GNU AGPL-3.0** 协议完整公开修改后的源代码，并保留原始版权声明与项目出处（`https://github.com/XYW110/one-host-pilot`）。
 - **商业授权（双授权）**：如果你需要在闭源商业产品中集成、白标定制分发，或在不公开二次开发源码的前提下对外提供商业化服务，请通过 GitHub 仓库联系版权所有者获取书面商业授权。
 - **免责声明**：本软件按 GNU AGPL-3.0 条款“按现状（AS IS）”提供，不附带任何明示或暗示的担保；使用本软件执行服务器运维操作所产生的任何直接或间接风险与损失由使用者自行承担。

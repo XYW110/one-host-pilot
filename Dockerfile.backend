@@ -1,6 +1,10 @@
-# syntax=docker/dockerfile:1
+# Base images are official Docker Hub images pinned by version + manifest digest.
+# For mainland China / self-hosted acceleration, pass:
+#   --build-arg REGISTRY_MIRROR=docker.m.daocloud.io
+# or configure Docker daemon registry-mirrors (see deploy/docker/daemon.json.example).
+ARG REGISTRY_MIRROR=docker.io
 
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
+FROM --platform=$BUILDPLATFORM ${REGISTRY_MIRROR}/library/golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH
@@ -36,9 +40,9 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       ohp-docker-ro-proxy-linux-arm64 \
       > sha256sums.txt
 
-FROM alpine:3.21
+FROM ${REGISTRY_MIRROR}/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-RUN apk add --no-cache openssh-client ca-certificates tzdata curl && \
+RUN apk upgrade --no-cache && apk add --no-cache openssh-client ca-certificates tzdata curl && \
     mkdir -p /etc/ohp/ssh /var/lib/ohp/dist /app/deploy
 
 COPY --from=builder /out/ohpd /usr/local/bin/ohpd
@@ -46,7 +50,8 @@ COPY --from=builder /out/dist/ /var/lib/ohp/dist/
 COPY deploy/docker/api-entrypoint.sh /usr/local/bin/api-entrypoint.sh
 COPY deploy/install-probe.sh /app/deploy/install-probe.sh
 
-RUN chmod 0755 /usr/local/bin/ohpd /usr/local/bin/api-entrypoint.sh /app/deploy/install-probe.sh
+RUN sed -i 's/\r$//' /usr/local/bin/api-entrypoint.sh /app/deploy/install-probe.sh && \
+    chmod 0755 /usr/local/bin/ohpd /usr/local/bin/api-entrypoint.sh /app/deploy/install-probe.sh
 
 WORKDIR /app
 

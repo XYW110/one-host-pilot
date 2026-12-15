@@ -1453,9 +1453,18 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			if _, ok := allowed[origin]; ok || allowAll {
+			// Never reflect an arbitrary origin with credentials enabled. Wildcard CORS
+			// is downgraded to non-credentialed only; cookie-based admin auth requires
+			// explicit configured origins.
+			if _, ok := allowed[origin]; ok {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-OHP-Admin-Key, X-Probe-Host-Id, X-Probe-Cred-Id")
+				w.Header().Set("Access-Control-Max-Age", "600")
+			} else if allowAll {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-OHP-Admin-Key, X-Probe-Host-Id, X-Probe-Cred-Id")

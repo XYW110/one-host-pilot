@@ -402,7 +402,9 @@ func (s *Server) handlePutClaudeConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if saved.GlobalWriteKillSwitch {
+		// breakGlassMu is already held by this handler; revokeBreakGlassLocked expects it.
 		s.revokeBreakGlassLocked("")
+		s.cancelAllActiveClaudeRuns()
 	}
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
@@ -721,10 +723,11 @@ func (s *Server) handlePutClaudeHostPolicy(w http.ResponseWriter, r *http.Reques
 	s.breakGlassMu.Lock()
 	defer s.breakGlassMu.Unlock()
 	cur := s.effectiveHostPolicy(r.Context(), hostID)
+	oldTier := cur.PermissionTier
 	cur.HostID = hostID
 	cur.PermissionTier = tier
 	cur.HostNote = note
-	if tier == "disabled" {
+	if oldTier != tier || tier == "disabled" {
 		s.revokeBreakGlassLocked(hostID)
 		cur.DebugShellEnabled = false
 		cur.DebugShellExpiresAt = nil
@@ -1083,6 +1086,11 @@ func (s *Server) handleClaudeApprovalDecision(w http.ResponseWriter, r *http.Req
 		actor = "admin"
 	}
 	now := s.now().UTC()
+
+	if status == "approved" && s.isGlobalWriteKillSwitchOn(r.Context()) {
+		writeError(w, http.StatusConflict, "全局 AI 写权限急停开关已开启，无法通过写操作审批。")
+		return
+	}
 
 	existing, err := s.store.GetClaudeApproval(r.Context(), apprID)
 	if err != nil {

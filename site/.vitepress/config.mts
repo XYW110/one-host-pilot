@@ -49,7 +49,7 @@ export default defineConfig({
       },
       {
         text: 'GitHub',
-        link: 'https://github.com/ZhuAndiliba/one-host-pilot',
+        link: 'https://github.com/XYW110/one-host-pilot',
       },
     ],
 
@@ -91,7 +91,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/ZhuAndiliba/one-host-pilot' },
+      { icon: 'github', link: 'https://github.com/XYW110/one-host-pilot' },
     ],
 
     search: {
@@ -140,7 +140,7 @@ export default defineConfig({
 
     footer: {
       message: 'One-Host Pilot (OH Pilot) · 轻量、自托管的 Linux 多机运维面板',
-      copyright: '基于 GNU AGPL-3.0 开源 · Copyright © 2026 ZhuAndiliba/one-host-pilot',
+      copyright: '基于 GNU AGPL-3.0 开源 · Copyright © 2026 XYW110/one-host-pilot',
     },
   },
 })

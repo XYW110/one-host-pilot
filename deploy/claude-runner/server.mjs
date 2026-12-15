@@ -40,6 +40,10 @@ function redactSecrets(text, secrets) {
       out = out.split(s).join('[REDACTED]');
     }
   }
+  // Redact common credential shapes even when the exact secret value is unknown.
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[REDACTED]');
+  out = out.replace(/\b(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED]');
+  out = out.replace(/((?:x-api-key|authorization|api[_-]?key)\s*[:=]\s*)[^\s,;'"]{8,}/gi, '$1[REDACTED]');
   return out;
 }
 
@@ -99,23 +103,28 @@ function detectCliVersion(claudeBin) {
   return '';
 }
 
+const CHILD_ENV_ALLOWLIST = [
+  'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'SHELL', 'USER', 'LOGNAME',
+  'NODE_OPTIONS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'ComSpec', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR',
+];
+
 function buildSanitizedChildEnv({ baseEnv, claudeHome, baseUrl, apiKey, authHeaderMode, thinkingEffort }) {
-  const env = { ...baseEnv };
-  // Strip control-plane secrets and conflicting Anthropic auth vars before spawning.
-  delete env.OHP_CLAUDE_RUNNER_SECRET;
-  delete env.OHP_ADMIN_KEY;
-  delete env.OHP_SECRET_KEY;
-  delete env.OHP_DATABASE_URL;
-  delete env.POSTGRES_PASSWORD;
-  delete env.ANTHROPIC_API_KEY;
-  delete env.ANTHROPIC_AUTH_TOKEN;
-  delete env.MAX_THINKING_TOKENS;
+  // Explicit allowlist: never inherit unrelated host/container secrets into the child.
+  const env = {};
+  for (const key of CHILD_ENV_ALLOWLIST) {
+    if (typeof baseEnv?.[key] === 'string') {
+      env[key] = baseEnv[key];
+    }
+  }
 
   if (claudeHome) {
     env.HOME = claudeHome;
   }
   env.ANTHROPIC_BASE_URL = baseUrl;
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+  env.DISABLE_AUTOUPDATER = '1';
 
   if (authHeaderMode === 'bearer') {
     env.ANTHROPIC_AUTH_TOKEN = apiKey;
@@ -129,6 +138,30 @@ function buildSanitizedChildEnv({ baseEnv, claudeHome, baseUrl, apiKey, authHead
   return env;
 }
 
+function validateUpstreamTargetUrl(raw, label) {
+  let parsed;
+  try {
+    parsed = new URL(String(raw));
+  } catch {
+    return { ok: false, error: `invalid_${label}_url` };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, error: `invalid_${label}_scheme` };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: `invalid_${label}_credentials` };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const blockedHosts = new Set([
+    '169.254.169.254', '169.254.170.2', '100.100.100.200', '0.0.0.0',
+    'metadata.google.internal', 'metadata.goog', 'instance-data', 'metadata',
+  ]);
+  if (blockedHosts.has(host) || /^169\.254\./.test(host) || /^fe[89ab][0-9a-f]:/i.test(host)) {
+    return { ok: false, error: `blocked_${label}_host` };
+  }
+  return { ok: true, url: parsed.href };
+}
+
 export function createRunnerServer(options = {}) {
   const runnerSecret = String(options.runnerSecret ?? process.env.OHP_CLAUDE_RUNNER_SECRET ?? '').trim();
   const claudeBin = String(options.claudeBin ?? process.env.CLAUDE_BIN ?? 'claude').trim() || 'claude';
@@ -136,9 +169,16 @@ export function createRunnerServer(options = {}) {
   const claudeHome = String(options.claudeHome ?? process.env.HOME ?? '/home/claude').trim() || '/home/claude';
   const tmpDir = String(options.tmpDir ?? os.tmpdir()).trim() || os.tmpdir();
   const killGraceMs = Number.isFinite(options.killGraceMs) ? options.killGraceMs : 2000;
+  const maxActiveRuns = Number.isFinite(options.maxActiveRuns)
+    ? options.maxActiveRuns
+    : Math.max(1, Number.parseInt(process.env.OHP_CLAUDE_MAX_RUNS || '8', 10) || 8);
+  const maxRunDurationMs = Number.isFinite(options.maxRunDurationMs)
+    ? options.maxRunDurationMs
+    : Math.max(60_000, Number.parseInt(process.env.OHP_CLAUDE_MAX_RUN_MS || String(30 * 60 * 1000), 10) || 30 * 60 * 1000);
 
   let cachedCliVersion = '';
   const activeRuns = new Map();
+  const pendingRunIds = new Set();
   const activeBridges = new Map();
 
   function terminateRun(runId) {
@@ -209,6 +249,18 @@ export function createRunnerServer(options = {}) {
       writeJson(res, 400, { ok: false, error: 'base_url_and_api_key_required' });
       return;
     }
+    const baseUrlCheck = validateUpstreamTargetUrl(baseUrl, 'base_url');
+    if (!baseUrlCheck.ok) {
+      writeJson(res, 400, { ok: false, error: baseUrlCheck.error });
+      return;
+    }
+    if (mcpUrl) {
+      const mcpUrlCheck = validateUpstreamTargetUrl(mcpUrl, 'mcp_url');
+      if (!mcpUrlCheck.ok) {
+        writeJson(res, 400, { ok: false, error: mcpUrlCheck.error });
+        return;
+      }
+    }
     if (!VALID_API_FORMATS.has(apiFormat)) {
       writeJson(res, 400, { ok: false, error: 'invalid_api_format' });
       return;
@@ -217,10 +269,15 @@ export function createRunnerServer(options = {}) {
       writeJson(res, 400, { ok: false, error: 'invalid_cli_session_id' });
       return;
     }
-    if (activeRuns.has(runId)) {
+    if (activeRuns.has(runId) || pendingRunIds.has(runId)) {
       writeJson(res, 409, { ok: false, error: 'run_already_active' });
       return;
     }
+    if (activeRuns.size + pendingRunIds.size >= maxActiveRuns) {
+      writeJson(res, 429, { ok: false, error: 'too_many_active_runs' });
+      return;
+    }
+    pendingRunIds.add(runId);
 
     const secretsToRedact = [apiKey, mcpRunToken, runnerSecret].filter(Boolean);
     let mcpFilePath = '';
@@ -321,8 +378,15 @@ export function createRunnerServer(options = {}) {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
-      const entry = { child, cancelled: false, killTimer: null };
+      const entry = { child, cancelled: false, killTimer: null, runTimer: null };
       activeRuns.set(runId, entry);
+      pendingRunIds.delete(runId);
+      if (maxRunDurationMs > 0) {
+        entry.runTimer = setTimeout(() => {
+          terminateRun(runId);
+        }, maxRunDurationMs);
+        if (typeof entry.runTimer.unref === 'function') entry.runTimer.unref();
+      }
 
       let stdoutBuf = '';
       let stderrBuf = '';
@@ -336,7 +400,12 @@ export function createRunnerServer(options = {}) {
           clearTimeout(entry.killTimer);
           entry.killTimer = null;
         }
+        if (entry.runTimer) {
+          clearTimeout(entry.runTimer);
+          entry.runTimer = null;
+        }
         activeRuns.delete(runId);
+        pendingRunIds.delete(runId);
         if (bridgeId) {
           activeBridges.delete(bridgeId);
           bridgeId = '';
@@ -424,6 +493,7 @@ export function createRunnerServer(options = {}) {
         });
       });
     } catch (err) {
+      pendingRunIds.delete(runId);
       if (bridgeId) {
         activeBridges.delete(bridgeId);
         bridgeId = '';
@@ -477,8 +547,17 @@ export function createRunnerServer(options = {}) {
     writeJson(res, 200, { ok: true, removed });
   }
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
+  async function handleRequest(req, res) {
+    let url;
+    try {
+      if (typeof req.url !== 'string' || !req.url.startsWith('/')) {
+        throw new Error('bad_request_url');
+      }
+      url = new URL(req.url, 'http://127.0.0.1');
+    } catch {
+      writeJson(res, 400, { ok: false, error: 'bad_request' });
+      return;
+    }
     const pathname = url.pathname;
     const method = (req.method || 'GET').toUpperCase();
 
@@ -544,7 +623,13 @@ export function createRunnerServer(options = {}) {
 
     const cancelMatch = pathname.match(/^\/v1\/runs\/([^/]+)\/cancel$/);
     if (method === 'POST' && cancelMatch) {
-      const runId = decodeURIComponent(cancelMatch[1]);
+      let runId = '';
+      try {
+        runId = decodeURIComponent(cancelMatch[1]);
+      } catch {
+        writeJson(res, 400, { ok: false, error: 'invalid_run_id' });
+        return;
+      }
       if (!RUN_ID_RE.test(runId)) {
         writeJson(res, 400, { ok: false, error: 'invalid_run_id' });
         return;
@@ -568,6 +653,17 @@ export function createRunnerServer(options = {}) {
     }
 
     writeJson(res, 404, { ok: false, error: 'not_found' });
+  }
+
+  const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      const message = redactSecrets(err?.message || 'internal runner error', [runnerSecret]);
+      if (!res.headersSent) {
+        writeJson(res, 500, { ok: false, error: message });
+      } else if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
+    });
   });
 
   // Disable default 5-minute request timeout for long-running streaming & approval pauses.

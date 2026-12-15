@@ -15,7 +15,7 @@ CORS 跨域、宿主机 SSH 连不上、探针 401 断联、SSH 指纹不匹配�
 数据库结构迁移会在 `ohp-api` 启动时自动幂等执行，不需要手动运行 SQL。
 
 - **推荐方式（面板一键更新）**：打开 **插件与设置 → 系统设置 → 版本与系统**，点击 **一键更新**。更新器内置旧镜像回滚保护，新容器健康检查通过后会自动清理被替换的旧版镜像与 24 小时前的悬空层。
-- **手动升级（GHCR 预构建版）**：在主控安装目录执行：
+- **手动升级（Docker Hub 预构建版）**：在主控安装目录执行：
 
 ```bash
 cd /opt/one-host-pilot
@@ -183,7 +183,7 @@ docker compose --env-file .env up -d
 
 将 **原 `.env` + 数据库备份 + 主控 SSH 密钥** 一起迁移到新主控机，所有被管机几乎无需任何改动：
 
-1. 在新主控机创建 `/opt/one-host-pilot` 与单目录数据布局，放入官方 GHCR 版 `docker-compose.yml` 与**原主控 `.env`**（务必保持 `OHP_SECRET_KEY` 不变，并设权限 `chmod 600 .env`）：
+1. 在新主控机创建 `/opt/one-host-pilot` 与单目录数据布局，放入官方 Docker Hub 版 `docker-compose.yml` 与**原主控 `.env`**（务必保持 `OHP_SECRET_KEY` 不变，并设权限 `chmod 600 .env`）：
    ```bash
    mkdir -p /opt/one-host-pilot && cd /opt/one-host-pilot
    mkdir -p data/postgres data/ssh data/claude && chmod 700 data/ssh && chown 1000:1000 data/claude

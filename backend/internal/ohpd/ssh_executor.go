@@ -1310,16 +1310,19 @@ func (s *Server) handleRemoteInstallProbe(w http.ResponseWriter, r *http.Request
 	}
 
 	installFlags := fmt.Sprintf(
-		"--server %s --host-id %s --cred-id %s --token %s --interval %s",
+		"--server %s --host-id %s --cred-id %s --interval %s",
 		ShellQuote(serverURL),
 		ShellQuote(hostID),
 		ShellQuote(cred.CredentialID),
-		ShellQuote(cred.Token),
 		ShellQuote(interval),
 	)
 	if req.NoDockerRo {
 		installFlags += " --no-docker-ro"
 	}
+	// Pass the one-time bearer token through stdin (as the first non-exported shell
+	// variable line of the temp script) instead of process argv, so it cannot leak
+	// via local/remote process listings or shell history.
+	scriptWithToken := append([]byte(fmt.Sprintf("OHP_INSTALL_TOKEN=%s\n", ShellQuote(cred.Token))), scriptBytes...)
 	// Write stdin to a temporary script file and execute with </dev/null so child
 	// commands (e.g. systemctl) can never consume FD 0 and truncate the script.
 	remoteCmd := fmt.Sprintf(
@@ -1329,7 +1332,7 @@ func (s *Server) handleRemoteInstallProbe(w http.ResponseWriter, r *http.Request
 	)
 
 	installCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	rawOut, runErr := s.sshExec.runSSH(installCtx, target, scriptBytes, remoteCmd)
+	rawOut, runErr := s.sshExec.runSSH(installCtx, target, scriptWithToken, remoteCmd)
 	cancel()
 
 	// SECURITY CRITICAL: scrub any occurrence of cred.Token before returning or logging.

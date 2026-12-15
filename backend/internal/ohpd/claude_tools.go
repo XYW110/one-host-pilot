@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -139,9 +140,16 @@ var (
 	// in ssh_readonly_inspect (always combined with checkSecretPathViolation denylist).
 	claudeReadOnlyAllowedRoots = []string{
 		"/var/log",
-		"/proc",
-		"/sys",
-		"/tmp",
+		"/proc/loadavg",
+		"/proc/cpuinfo",
+		"/proc/meminfo",
+		"/proc/uptime",
+		"/proc/stat",
+		"/proc/version",
+		"/proc/diskstats",
+		"/proc/mounts",
+		"/proc/filesystems",
+		"/proc/net",
 		"/run",
 		"/opt",
 		"/srv",
@@ -893,14 +901,13 @@ func validateDebugShellCommand(command string) string {
 
 var (
 	claudeReadOnlySimpleBins = map[string]bool{
-		"df": true, "du": true, "ls": true, "stat": true, "file": true,
-		"wc": true, "uniq": true, "cut": true, "tr": true, "nl": true, "column": true, "paste": true,
+		"df": true, "wc": true, "uniq": true, "cut": true, "tr": true, "nl": true, "column": true, "paste": true,
 		"echo": true, "printf": true, "realpath": true, "readlink": true, "basename": true, "dirname": true,
 		"uptime": true, "free": true, "vmstat": true, "iostat": true, "mpstat": true, "pidstat": true, "sar": true,
 		"ps": true, "ss": true, "netstat": true, "lsof": true, "lsblk": true, "lscpu": true, "lsusb": true, "lspci": true, "lsmod": true,
-		"blkid": true, "mount": true, "findmnt": true, "swapon": true, "dmesg": true, "sensors": true, "ethtool": true,
+		"blkid": true, "findmnt": true, "sensors": true,
 		"dig": true, "nslookup": true, "host": true, "whois": true, "traceroute": true, "tracepath": true, "route": true, "arp": true,
-		"uname": true, "hostname": true, "hostnamectl": true, "timedatectl": true, "date": true, "nproc": true, "arch": true,
+		"uname": true, "nproc": true, "arch": true,
 		"whoami": true, "id": true, "w": true, "who": true, "last": true, "lastb": true, "getent": true, "ipcs": true, "locale": true, "lsb_release": true,
 	}
 
@@ -1436,6 +1443,158 @@ func validateReadOnlyInspectCommand(command string) string {
 	return ""
 }
 
+// validateSedReadOnlyScript accepts only a conservative subset of POSIX/GNU sed
+// scripts that cannot write files or execute external commands (no w/W/e/r/R,
+// no -f loading, no a/i/c text commands, no blocks). It rejects anything it
+// cannot prove read-only.
+func validateSedReadOnlyScript(script string) string {
+	if strings.TrimSpace(script) == "" {
+		return "只读命令拒绝：sed 脚本为空。"
+	}
+	if strings.ContainsAny(script, "\r\n\x00") {
+		return "只读命令拒绝：sed 脚本禁止包含换行或控制字符。"
+	}
+	s := script
+	i := 0
+	skipSpaces := func() {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+	}
+	parseDelimited := func(delim byte) bool {
+		if i >= len(s) || s[i] != delim {
+			return false
+		}
+		i++
+		for i < len(s) {
+			if s[i] == '\\' {
+				if i+1 >= len(s) {
+					return false
+				}
+				i += 2
+				continue
+			}
+			if s[i] == delim {
+				i++
+				return true
+			}
+			i++
+		}
+		return false
+	}
+	parseAddr := func() bool {
+		start := i
+		if i >= len(s) {
+			return false
+		}
+		ch := s[i]
+		switch {
+		case ch == '$':
+			i++
+		case ch >= '0' && ch <= '9':
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				i++
+			}
+		case ch == '/':
+			if !parseDelimited('/') {
+				return false
+			}
+		case ch == '\\':
+			i++
+			if i >= len(s) {
+				return false
+			}
+			if !parseDelimited(s[i]) {
+				return false
+			}
+		default:
+			return false
+		}
+		return i > start
+	}
+
+	for {
+		skipSpaces()
+		if i >= len(s) {
+			return ""
+		}
+		if s[i] == ';' {
+			i++
+			continue
+		}
+		if parseAddr() {
+			skipSpaces()
+			if i < len(s) && s[i] == ',' {
+				i++
+				if !parseAddr() {
+					return "只读命令拒绝：sed 地址范围格式非法。"
+				}
+			}
+		}
+		skipSpaces()
+		if i < len(s) && s[i] == '!' {
+			i++
+			skipSpaces()
+		}
+		if i >= len(s) {
+			return "只读命令拒绝：sed 缺少命令。"
+		}
+		cmd := s[i]
+		switch cmd {
+		case 'p', 'd', 'q', 'Q', '=', 'l', 'n', 'N', 'h', 'H', 'g', 'G', 'x', 'z', 'F':
+			i++
+			if cmd == 'q' || cmd == 'Q' || cmd == 'l' {
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					i++
+				}
+			}
+		case 's':
+			i++
+			if i >= len(s) || s[i] == '\\' || s[i] == ' ' || s[i] == '\t' {
+				return "只读命令拒绝：sed s 命令分隔符非法。"
+			}
+			delim := s[i]
+			if !parseDelimited(delim) || !parseDelimited(delim) {
+				return "只读命令拒绝：sed s 命令格式非法。"
+			}
+			for i < len(s) {
+				ch := s[i]
+				if ch == ' ' || ch == '\t' || ch == ';' {
+					break
+				}
+				switch ch {
+				case 'g', 'p', 'i', 'I', 'm', 'M', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+					i++
+				default:
+					return fmt.Sprintf("只读命令拒绝：sed 禁止替换标志 %q（可能写文件或执行命令）。", string(ch))
+				}
+			}
+		case 'y':
+			i++
+			if i >= len(s) || s[i] == '\\' || s[i] == ' ' || s[i] == '\t' {
+				return "只读命令拒绝：sed y 命令分隔符非法。"
+			}
+			delim := s[i]
+			if !parseDelimited(delim) || !parseDelimited(delim) {
+				return "只读命令拒绝：sed y 命令格式非法。"
+			}
+		case 'w', 'W', 'e', 'r', 'R', 'a', 'i', 'c', '{', '}':
+			return fmt.Sprintf("只读命令拒绝：sed 禁止使用命令 %q。", string(cmd))
+		default:
+			return fmt.Sprintf("只读命令拒绝：sed 仅允许只读命令（p/d/q/s/y 等），拒绝命令 %q。", string(cmd))
+		}
+		skipSpaces()
+		if i < len(s) {
+			if s[i] == ';' {
+				i++
+				continue
+			}
+			return "只读命令拒绝：sed 脚本语法不受支持。"
+		}
+		return ""
+	}
+}
+
 // validateReadOnlySegmentWithPolicy validates a single parsed command segment against
 // the built-in read-only rules, respecting disabled built-in commands and dynamic allowed roots.
 func validateReadOnlySegmentWithPolicy(bin string, args []string, disabledBuiltins map[string]bool, allowedRoots []string) string {
@@ -1667,6 +1826,112 @@ func validateReadOnlySegmentWithPolicy(bin string, args []string, disabledBuilti
 			}
 		}
 
+	case "ls", "stat", "file", "du":
+		for _, a := range args {
+			if a == "" || a == "-" || strings.HasPrefix(a, "-") {
+				continue
+			}
+			if strings.HasPrefix(a, "/") && !isAllowedReadOnlyFilePathWithRoots(a, allowedRoots) {
+				return fmt.Sprintf("只读命令拒绝：%s 仅允许访问安全只读目录，拒绝 %q。", bin, a)
+			}
+		}
+
+	case "mount":
+		for _, a := range args {
+			if a != "-l" && a != "--list" {
+				return fmt.Sprintf("只读命令拒绝：mount 仅允许无参数或 -l/--list 列表查看，拒绝 %q。", a)
+			}
+		}
+
+	case "swapon":
+		for _, a := range args {
+			if a != "-s" && a != "--show" && a != "--summary" && a != "--noheadings" {
+				return fmt.Sprintf("只读命令拒绝：swapon 仅允许 -s/--show 查看，拒绝 %q。", a)
+			}
+		}
+
+	case "dmesg":
+		for _, a := range args {
+			la := strings.ToLower(a)
+			if strings.HasPrefix(la, "--") {
+				switch {
+				case la == "--decode" || la == "--raw" || la == "--human" || la == "--json" || la == "--nopager" || la == "--kernel" || la == "--userspace" || la == "--help" || la == "--version" || la == "--color=always" || la == "--color=never" || la == "--color=auto" || la == "--time-format=ctime" || la == "--time-format=delta" || la == "--time-format=raw" || la == "--time-format=reltime" || la == "--time-format=iso" || la == "--time-format=usec" || la == "--time-format=no" || strings.HasPrefix(la, "--level="):
+				default:
+					return fmt.Sprintf("只读命令拒绝：dmesg 禁止参数 %q。", a)
+				}
+				continue
+			}
+			if strings.HasPrefix(la, "-") && strings.ContainsAny(strings.TrimPrefix(la, "-"), "cCrnw") {
+				return fmt.Sprintf("只读命令拒绝：dmesg 禁止参数 %q。", a)
+			}
+		}
+
+	case "ethtool":
+		if len(args) == 0 {
+			return "只读命令拒绝：ethtool 缺少查询参数。"
+		}
+		denyEth := map[string]bool{"-s": true, "--change": true, "-A": true, "-G": true, "-K": true, "-L": true, "-E": true, "-p": true, "--identify": true, "-r": true, "--negotiate": true, "-t": true, "--test": true, "-f": true, "--flash": true, "-e": true, "--eeprom-dump": true, "--reset": true}
+		positionals := 0
+		for _, a := range args {
+			if denyEth[a] {
+				return fmt.Sprintf("只读命令拒绝：ethtool 禁止修改类参数 %q。", a)
+			}
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 2 && strings.ContainsAny(a[1:], "sAGKLEprtfe") {
+				return fmt.Sprintf("只读命令拒绝：ethtool 禁止修改类参数 %q。", a)
+			}
+			if !strings.HasPrefix(a, "-") {
+				positionals++
+			}
+		}
+		if positionals != 1 {
+			return "只读命令拒绝：ethtool 仅允许查询单个网络接口。"
+		}
+
+	case "hostname":
+		for _, a := range args {
+			switch a {
+			case "-f", "--fqdn", "-s", "--short", "-d", "--domain", "-i", "--ip-address", "-I", "--all-ip-addresses", "-A", "--all-fqdns", "-y", "--yp", "-N", "--nis", "-a", "--alias":
+			default:
+				return fmt.Sprintf("只读命令拒绝：hostname 仅允许查询参数，拒绝 %q。", a)
+			}
+		}
+
+	case "hostnamectl":
+		for _, a := range args {
+			la := strings.ToLower(a)
+			switch la {
+			case "status", "show", "--no-pager", "--static", "--transient", "--pretty", "--json", "--json=short", "--json=pretty":
+			default:
+				return fmt.Sprintf("只读命令拒绝：hostnamectl 仅允许 status/show 查询，拒绝 %q。", a)
+			}
+		}
+
+	case "timedatectl":
+		for _, a := range args {
+			la := strings.ToLower(a)
+			switch la {
+			case "status", "show", "list-timezones", "timesync-status", "show-timesync", "--no-pager", "--plain", "-a", "--all":
+			default:
+				return fmt.Sprintf("只读命令拒绝：timedatectl 仅允许查询子命令/参数，拒绝 %q。", a)
+			}
+		}
+
+	case "date":
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			la := strings.ToLower(a)
+			switch {
+			case a == "-u" || la == "--utc" || la == "--universal" || a == "-R" || la == "--rfc-3339=date" || a == "-I" || la == "--iso-8601" || strings.HasPrefix(la, "--iso-8601=") || strings.HasPrefix(la, "--rfc-3339=") || la == "--debug" || la == "--help" || la == "--version" || strings.HasPrefix(a, "+"):
+			case a == "-d" || la == "--date":
+				if i+1 >= len(args) {
+					return "只读命令拒绝：date -d 缺少日期参数。"
+				}
+				i++
+			default:
+				return fmt.Sprintf("只读命令拒绝：date 仅允许只读查询与格式化参数，拒绝 %q。", a)
+			}
+		}
+
 	case "sed":
 		hasExpr := false
 		for i := 0; i < len(args); i++ {
@@ -1677,31 +1942,39 @@ func validateReadOnlySegmentWithPolicy(bin string, args []string, disabledBuilti
 				return "只读命令拒绝：sed 禁止使用 -i/--in-place 原地修改文件。"
 			case a == "-f" || a == "--file" || strings.HasPrefix(la, "--file="):
 				return "只读命令拒绝：sed 禁止使用 -f/--file 加载外部脚本。"
-			case a == "-e" || a == "--expression":
-				if i+1 >= len(args) {
-					return "只读命令拒绝：sed -e 缺少表达式。"
+			case a == "-e" || a == "--expression" || strings.HasPrefix(la, "--expression="):
+				var expr string
+				if strings.HasPrefix(la, "--expression=") {
+					expr = a[len("--expression="):]
+				} else {
+					if i+1 >= len(args) {
+						return "只读命令拒绝：sed -e 缺少表达式。"
+					}
+					i++
+					expr = args[i]
 				}
-				i++
+				if reason := validateSedReadOnlyScript(expr); reason != "" {
+					return reason
+				}
 				hasExpr = true
-				expr := strings.ToLower(args[i])
-				if strings.Contains(expr, "w ") || strings.Contains(expr, "w/") || strings.HasSuffix(expr, "e") || strings.Contains(expr, ";e") {
-					return "只读命令拒绝：sed 禁止使用写文件或执行命令指令。"
-				}
-				continue
+			case a == "-n" || a == "-E" || a == "-r" || a == "-s" || a == "-u" || a == "--quiet" || a == "--silent" || a == "--regexp-extended" || a == "--separate" || a == "--unbuffered":
 			case strings.HasPrefix(a, "-"):
-				continue
-			}
-			if !hasExpr {
-				hasExpr = true
-				expr := strings.ToLower(a)
-				if strings.Contains(expr, "w ") || strings.Contains(expr, "w/") || strings.HasSuffix(expr, "e") || strings.Contains(expr, ";e") {
-					return "只读命令拒绝：sed 禁止使用写文件或执行命令指令。"
+				return fmt.Sprintf("只读命令拒绝：sed 禁止未知参数 %q。", a)
+			default:
+				if !hasExpr {
+					hasExpr = true
+					if reason := validateSedReadOnlyScript(a); reason != "" {
+						return reason
+					}
+					continue
 				}
-				continue
+				if !isAllowedReadOnlyFilePathWithRoots(a, allowedRoots) {
+					return fmt.Sprintf("只读命令拒绝：sed 仅允许读取安全只读目录文件，拒绝 %q。", a)
+				}
 			}
-			if !isAllowedReadOnlyFilePathWithRoots(a, allowedRoots) {
-				return fmt.Sprintf("只读命令拒绝：sed 仅允许读取安全只读目录文件，拒绝 %q。", a)
-			}
+		}
+		if !hasExpr {
+			return "只读命令拒绝：sed 缺少脚本表达式。"
 		}
 
 	case "ping", "ping6":
@@ -1850,6 +2123,16 @@ func validateReadOnlySegmentWithPolicy(bin string, args []string, disabledBuilti
 				}
 			case a == "-d" || strings.HasPrefix(la, "--data") || a == "-F" || strings.HasPrefix(la, "--form") || a == "-T" || la == "--upload-file" || a == "-O" || la == "--remote-name" || a == "-K" || la == "--config":
 				return fmt.Sprintf("只读命令拒绝：curl 禁止使用上传/写文件参数 %q。", a)
+			case a == "-b" || a == "--cookie" || a == "-c" || a == "--cookie-jar" || la == "--netrc" || la == "--netrc-file" || strings.HasPrefix(la, "--netrc-file=") || a == "-D" || la == "--dump-header" || la == "--trace" || la == "--trace-ascii" || la == "--stderr" || la == "--output-dir" || strings.HasPrefix(la, "--output-dir="):
+				return fmt.Sprintf("只读命令拒绝：curl 禁止读取本地凭据或写入文件的参数 %q。", a)
+			case a == "-H" || a == "--header":
+				if i+1 < len(args) && strings.HasPrefix(strings.TrimSpace(args[i+1]), "@") {
+					return "只读命令拒绝：curl -H 禁止从 @文件 读取请求头。"
+				}
+			case strings.HasPrefix(la, "--header="):
+				if strings.HasPrefix(strings.TrimSpace(a[len("--header="):]), "@") {
+					return "只读命令拒绝：curl --header 禁止从 @文件 读取请求头。"
+				}
 			case a == "-o" || a == "--output":
 				if i+1 >= len(args) || args[i+1] != "/dev/null" {
 					return "只读命令拒绝：curl -o 仅允许输出到 /dev/null。"
@@ -1858,6 +2141,23 @@ func validateReadOnlySegmentWithPolicy(bin string, args []string, disabledBuilti
 			case strings.HasPrefix(a, "--output="):
 				if strings.TrimPrefix(a, "--output=") != "/dev/null" {
 					return "只读命令拒绝：curl --output 仅允许输出到 /dev/null。"
+				}
+			}
+		}
+		for _, a := range args {
+			if a == "" || strings.HasPrefix(a, "-") {
+				continue
+			}
+			la := strings.ToLower(a)
+			for _, badScheme := range []string{"file:", "ftp:", "ftps:", "gopher:", "dict:", "telnet:", "tftp:", "smb:", "imap:", "ldap:", "scp:", "sftp:"} {
+				if strings.HasPrefix(la, badScheme) {
+					return fmt.Sprintf("只读命令拒绝：curl 仅允许 http/https URL，拒绝协议 %q。", strings.TrimSuffix(badScheme, ":"))
+				}
+			}
+			if strings.Contains(a, "://") {
+				u, err := url.Parse(a)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					return fmt.Sprintf("只读命令拒绝：curl 仅允许合法的 http/https URL，拒绝 %q。", a)
 				}
 			}
 		}
@@ -3599,6 +3899,23 @@ func (s *Server) maybeAwaitWriteApproval(
 	forceConfirm bool,
 	recordAudit func(action string, result protocol.AuditResult, detail string, viaConfirm bool) string,
 ) (string, *ClaudeToolExecResult) {
+	if s.isGlobalWriteKillSwitchOn(ctx) {
+		msg := "全局 AI 写权限急停开关已开启，本次写操作已被拦截。"
+		aid := recordAudit("claude_tool_exec", protocol.AuditResultBlocked, msg, false)
+		res := ClaudeToolExecResult{
+			Status:     "blocked",
+			Category:   "write",
+			HostID:     hostID,
+			HostName:   hostName,
+			Summary:    summary + "（急停拦截）",
+			Output:     msg,
+			DiffBefore: diffBefore,
+			DiffAfter:  diffAfter,
+			AuditID:    aid,
+			IsError:    true,
+		}
+		return "", &res
+	}
 	if !forceConfirm && policy.PermissionTier == "full_access" {
 		return "", nil
 	}
@@ -3684,7 +4001,35 @@ func (s *Server) maybeAwaitWriteApproval(
 	}
 
 	if finalStatus == "approved" {
-		return apprID, nil
+		blockReason := ""
+		if ctx.Err() != nil {
+			blockReason = "会话已中断，审批结果作废，操作未执行。"
+		} else if s.isGlobalWriteKillSwitchOn(ctx) {
+			blockReason = "全局 AI 写权限急停开关已开启，审批结果作废，操作未执行。"
+		} else if hostID != "" && hostID != "global" {
+			currentPolicy := s.effectiveHostPolicy(ctx, hostID)
+			if currentPolicy.PermissionTier == "disabled" || currentPolicy.PermissionTier != policy.PermissionTier {
+				blockReason = fmt.Sprintf("主机「%s」的 AI 授权等级已变更为 %s，审批结果作废，操作未执行。", displayTarget, currentPolicy.PermissionTier)
+			}
+		}
+		if blockReason == "" {
+			return apprID, nil
+		}
+		aid := recordAudit("claude_approval_decision", protocol.AuditResultBlocked, fmt.Sprintf("审批单 %s（%s）放行前复核拦截：%s", apprID, summary, blockReason), false)
+		res := ClaudeToolExecResult{
+			Status:     "blocked",
+			Category:   "write",
+			HostID:     hostID,
+			HostName:   hostName,
+			Summary:    summary + "（审批作废）",
+			Output:     blockReason,
+			ApprovalID: apprID,
+			DiffBefore: diffBefore,
+			DiffAfter:  diffAfter,
+			AuditID:    aid,
+			IsError:    true,
+		}
+		return "", &res
 	}
 
 	statusOut := "rejected"

@@ -18,9 +18,9 @@
 
 填写建议：
 
-1. **先检索再提交**：提交前先搜索已有 Issues，并对照 [安全模型、备份与排错](https://zhuandiliba.github.io/one-host-pilot/guide/security-and-troubleshooting.html)。
+1. **先检索再提交**：提交前先搜索已有 Issues，并对照 [安全模型、备份与排错](https://xyw110.github.io/one-host-pilot/guide/security-and-troubleshooting.html)。
 2. **一个 Issue 只描述一件事**：不要把多个不相关的缺陷或需求混在同一个单子里。
-3. **提供最小复现信息**：反馈 Bug 时请写明部署方式（GHCR 镜像 / 源码）、OS 与架构、浏览器与主题模式、复现步骤及报错日志。
+3. **提供最小复现信息**：反馈 Bug 时请写明部署方式（Docker Hub 镜像 / 源码）、OS 与架构、浏览器与主题模式、复现步骤及报错日志。
 4. **日志与配置务必脱敏**：贴出前请删除 `OHP_ADMIN_KEY`、`OHP_SECRET_KEY`、`POSTGRES_PASSWORD`、`OHP_CLAUDE_RUNNER_SECRET`、SSH 私钥、域名商凭据及敏感公网地址。
 
 ---

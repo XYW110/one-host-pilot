@@ -33,6 +33,16 @@ import type { KernelInfoResponse, ThemeSkin } from '@/types/domain'
 
 export type SettingsSection = 'general' | 'security' | 'ai' | 'updates'
 
+function safeReleaseUrl(raw?: string | null): string {
+  if (!raw) return ''
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'https:' ? u.href : ''
+  } catch {
+    return ''
+  }
+}
+
 const props = defineProps<{
   section: SettingsSection
   kernelInfo: KernelInfoResponse | null
@@ -708,8 +718,8 @@ async function handleConfirmPruneSnapshots() {
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
                   <a
-                    v-if="updateInfo?.releaseUrl"
-                    :href="updateInfo.releaseUrl"
+                    v-if="safeReleaseUrl(updateInfo?.releaseUrl)"
+                    :href="safeReleaseUrl(updateInfo?.releaseUrl)"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="inline-flex items-center gap-1 text-ink-muted hover:text-ink"

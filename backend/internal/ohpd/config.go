@@ -30,7 +30,7 @@ const (
 	DefaultDistDir             = "/var/lib/ohp/dist"
 	DefaultInstallScriptPath   = "/programs/one-host-pilot/deploy/install-probe.sh"
 	DefaultInternalMCPURL      = "http://ohp-api:18090/api/v1/mcp"
-	DefaultUpdateCheckURL      = "https://api.github.com/repos/ZhuAndiliba/one-host-pilot/releases/latest"
+	DefaultUpdateCheckURL      = "https://api.github.com/repos/XYW110/one-host-pilot/releases/latest"
 )
 
 // Config holds runtime settings for ohpd.

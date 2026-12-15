@@ -84,7 +84,7 @@ docker compose --env-file .env up -d --force-recreate ohp-api
 - **解决步骤**：先确认该机器确实是你主动重装（而非中间人劫持），再从主控 `known_hosts` 移除旧指纹（若目标机是非 22 端口如 `2222`，把 IP 换成 `"[198.51.100.20]:2222"`）：
 
 ```bash
-# 容器内直接清理（GHCR 版与本地源码版通用）
+# 容器内直接清理（Docker Hub 版与本地源码版通用）
 docker exec ohp-api ssh-keygen -f /etc/ohp/ssh/known_hosts -R 198.51.100.20
 
 # 或在宿主机直接操作绑定目录 ./data/ssh

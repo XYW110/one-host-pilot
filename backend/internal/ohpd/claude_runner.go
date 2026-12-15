@@ -199,7 +199,8 @@ func (s *Server) internalMCPURL() string {
 
 func (s *Server) checkClaudeRunnerHealth(ctx context.Context) (online bool, cliVersion string) {
 	baseURL := s.claudeRunnerBaseURL()
-	if baseURL == "" {
+	sec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret)
+	if baseURL == "" || sec == "" {
 		return false, ""
 	}
 
@@ -219,6 +220,7 @@ func (s *Server) checkClaudeRunnerHealth(ctx context.Context) (online bool, cliV
 	if err != nil {
 		return false, ""
 	}
+	req.Header.Set(HeaderClaudeRunnerSecret, sec)
 	client := &http.Client{Timeout: claudeRunnerHealthTimeout}
 	resp, err := client.Do(req)
 	if err == nil {
@@ -246,8 +248,9 @@ func (s *Server) checkClaudeRunnerHealth(ctx context.Context) (online bool, cliV
 
 func (s *Server) cancelClaudeRunnerRun(runID string) {
 	baseURL := s.claudeRunnerBaseURL()
+	sec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret)
 	runID = strings.TrimSpace(runID)
-	if baseURL == "" || runID == "" {
+	if baseURL == "" || runID == "" || sec == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), claudeRunnerCtrlTimeout)
@@ -257,9 +260,7 @@ func (s *Server) cancelClaudeRunnerRun(runID string) {
 	if err != nil {
 		return
 	}
-	if sec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret); sec != "" {
-		req.Header.Set(HeaderClaudeRunnerSecret, sec)
-	}
+	req.Header.Set(HeaderClaudeRunnerSecret, sec)
 	client := &http.Client{Timeout: claudeRunnerCtrlTimeout}
 	resp, err := client.Do(req)
 	if err == nil && resp != nil {
@@ -270,8 +271,9 @@ func (s *Server) cancelClaudeRunnerRun(runID string) {
 
 func (s *Server) deleteClaudeRunnerSession(cliSessionID string) {
 	baseURL := s.claudeRunnerBaseURL()
+	sec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret)
 	cliSessionID = strings.TrimSpace(cliSessionID)
-	if baseURL == "" || cliSessionID == "" {
+	if baseURL == "" || cliSessionID == "" || sec == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), claudeRunnerCtrlTimeout)
@@ -281,9 +283,7 @@ func (s *Server) deleteClaudeRunnerSession(cliSessionID string) {
 	if err != nil {
 		return
 	}
-	if sec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret); sec != "" {
-		req.Header.Set(HeaderClaudeRunnerSecret, sec)
-	}
+	req.Header.Set(HeaderClaudeRunnerSecret, sec)
 	client := &http.Client{Timeout: claudeRunnerCtrlTimeout}
 	resp, err := client.Do(req)
 	if err == nil && resp != nil {
@@ -303,6 +303,10 @@ func (s *Server) streamClaudeRunnerRun(
 	if baseURL == "" {
 		return claudeRunnerStreamResult{}, errors.New("未配置 OHP_CLAUDE_RUNNER_URL，无法连接 Claude Code 容器")
 	}
+	runnerSec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret)
+	if runnerSec == "" {
+		return claudeRunnerStreamResult{}, errors.New("未配置 Runner 共享密钥，已拒绝连接 Claude Code 容器")
+	}
 
 	bodyBytes, err := json.Marshal(runReq)
 	if err != nil {
@@ -315,9 +319,7 @@ func (s *Server) streamClaudeRunnerRun(
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/x-ndjson")
-	if sec := strings.TrimSpace(s.cfg.ClaudeRunnerSecret); sec != "" {
-		httpReq.Header.Set(HeaderClaudeRunnerSecret, sec)
-	}
+	httpReq.Header.Set(HeaderClaudeRunnerSecret, runnerSec)
 
 	// No client-level timeout: long thinking turns & human Diff approvals are governed by ctx.
 	client := &http.Client{}

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # One-Host Pilot (OH Pilot) 一键零克隆 Docker 部署脚本
 # 用法示例：
-#   curl -fsSL https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/bootstrap.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/bootstrap.sh | bash
 #   bash deploy/bootstrap.sh --dir /opt/one-host-pilot --port 19113 --probe-url http://203.0.113.10:19114
 
 INSTALL_DIR="/opt/one-host-pilot"
@@ -14,7 +14,7 @@ USE_LOCAL=0
 DRY_RUN=0
 SKIP_LEGACY_CHECK=0
 LOCAL_PROBE_MODE="ask" # ask | yes | no
-COMPOSE_RAW_URL="https://raw.githubusercontent.com/ZhuAndiliba/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml"
+COMPOSE_RAW_URL="https://raw.githubusercontent.com/XYW110/one-host-pilot/main/deploy/docker/docker-compose.ghcr.yml"
 
 usage() {
   cat <<'EOF'
@@ -27,7 +27,7 @@ One-Host Pilot (OH Pilot) 一键部署脚本
   --dir <path>         安装目录（默认: /opt/one-host-pilot）
   --port <port>        Web 面板宿主机端口（默认: 19113）
   --probe-url <url>    远端节点探针默认上报地址（默认自动探测本机 IPv4，兜底 http://your-master-ip:19114）
-  --tag <image-tag>    GHCR 镜像标签（默认: latest）
+  --tag <image-tag>    Docker Hub 镜像标签（默认: latest）
   --with-local-probe   在 Linux + systemd 宿主机上直接安装本机只读探针（不交互询问）
   --no-local-probe     跳过本机只读探针安装（不交互询问）
   --local              从本地仓库复制 deploy/docker/docker-compose.ghcr.yml，不访问 GitHub
@@ -93,6 +93,21 @@ done
 
 if ! [[ "$WEB_PORT" =~ ^[0-9]+$ ]] || (( WEB_PORT < 1 || WEB_PORT > 65535 )); then
   echo "错误: --port 必须是 1-65535 的整数（当前: $WEB_PORT）" >&2
+  exit 1
+fi
+
+if [[ -z "$INSTALL_DIR" || "$INSTALL_DIR" != /* || "$INSTALL_DIR" == *".."* || "$INSTALL_DIR" =~ [[:space:]] ]]; then
+  echo "错误: --dir 必须是安全的绝对路径且不包含空白或 ..（当前: $INSTALL_DIR）" >&2
+  exit 1
+fi
+
+if ! [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+  echo "错误: --tag 仅允许字母、数字、点、下划线、短横线且长度 1-128（当前: $IMAGE_TAG）" >&2
+  exit 1
+fi
+
+if [[ -n "$PROBE_URL" && ! "$PROBE_URL" =~ ^https?://[^[:space:]]+$ ]]; then
+  echo "错误: --probe-url 必须以 http:// 或 https:// 开头且不包含空白（当前: $PROBE_URL）" >&2
   exit 1
 fi
 
@@ -220,7 +235,7 @@ else
 fi
 
 COMPOSE_DST="${INSTALL_DIR}/docker-compose.yml"
-echo "==> [2/5] 获取 docker-compose.yml（GHCR 预构建镜像版）"
+echo "==> [2/5] 获取 docker-compose.yml（Docker Hub 预构建镜像版）"
 if [[ "$USE_LOCAL" -eq 1 ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   LOCAL_SRC=""
@@ -314,7 +329,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-echo "==> [4/5] 拉取 GHCR 镜像并启动 4 容器控制面"
+echo "==> [4/5] 拉取 Docker Hub 镜像并启动 4 容器控制面"
 (
   cd "$INSTALL_DIR"
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_DST" pull
